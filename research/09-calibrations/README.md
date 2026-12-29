@@ -29,6 +29,7 @@ Per-strategy / per-calibration notes for Ford EEC-IV (and related) binaries used
 | [1GAA/](./1GAA/) | Early BOA Cosworth calibration notes |
 | [1GAB/](./1GAB/) | Mid/revision BOA Cosworth calibration notes |
 | [BABY/](./BABY/) | Late BOA Cosworth calibration notes |
+| [CRAJ0/](./CRAJ0/README.md) | EEC-V AOL3: timer calibration, foreground phases and interrupt vectors |
 | [roms/](./roms/) | Public reference images ([public/README.md](./roms/public/README.md), `catalog.tsv`), CPU test programs, [MANIFEST.md](./roms/MANIFEST.md); no BOA image |
 | `<STRATEGY>/ledger.toml` | One strategy ledger per public EEC-IV strategy key (GUFB/ with its full profile and `code.sig`, and every A9L calibration lookup defined: 137 of the 139 census rows, the other two are RAM, evidence in [`../05-hardware-io/a9l-definition/`](../05-hardware-io/a9l-definition/README.md); the other 52 are stubs: identity, member images, vehicles and ECU features, no capability; [58665f2f/ledger.toml](./58665f2f/ledger.toml) is ANY1's full EDIS E4 profile, research in [`../05-hardware-io/edis-native/ANY1.md`](../05-hardware-io/edis-native/ANY1.md)), and `<NAME>/group.toml` for the 15 EEC-V groups (8 from the 2026-11-20 census; ATAFF, CVAF1, JCOL, MPAL6, N9XJ6 and N9XL1 added 2026-11-23; PYAF2, a 2002 Explorer Sport Trac 4.0 SOHC, added 2026-11-25). The source of the strategy catalogue. Format: [ledger-format.md](../../emulator/docs/plans/ledger-format.md) §14 |
 | [rom-format.md](./rom-format.md) | Binary layout, bank/strategy/cal split, checksums |
