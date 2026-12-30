@@ -1,4 +1,4 @@
-//! Local-image regressions for S6, FB6 and O1 through O10. No ROM in
+//! Local-image regressions for S6, FB6 and O1 through O12. No ROM in
 //! the test or executable. The recipe contains only bench requests.
 use eec_bench::{handle_line, parse_command, replay};
 use eec_emu::session::{BankLayout, Command, Session};
@@ -327,6 +327,113 @@ fn applied_crank_and_sync_match_integrated_sector_angle() {
             assert!(!expected.is_empty());
             let complete: Vec<_> = actual.iter().copied().filter(|e| e.0 <= end).collect();
             assert_eq!(complete, expected, "{rpm} pin index {index}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "set ODAL1FA_ROM to the local, original compact R6 image"]
+fn a_fall_before_expiry_can_publish_after_expiry() {
+    for feedback in [false, true] {
+        let (mut s, plan) = begin(feedback, 300);
+        request(&mut s, &plan["observe"][1]);
+        request(&mut s, &json!({"cmd":"break","addr":"0:0x3651"}));
+        let mut deadline = 0;
+        for edge in 1..=9 {
+            let hit = request(&mut s, &plan["sample"][0]);
+            assert_eq!(hit["pc"], "0:0x3651");
+            let reset = word(&mut s, "states");
+            assert_eq!(word(&mut s, "word[0x1620]"), 0);
+            let pins = request(&mut s, &json!({"cmd":"inputs"}));
+            let crank = &pins["hsi_activity"][0];
+            assert_eq!(crank["pin"], 0);
+            assert_eq!(crank["total"], edge);
+            let last = crank["recent"].as_array().unwrap().last().unwrap();
+            let applied = last["states"].as_u64().unwrap();
+            assert_eq!(last["high"], edge % 2 == 0);
+            assert_eq!(word(&mut s, "word[0x01D0]+65536*byte[0x5E]"), applied / 32);
+            if edge < 3 || edge % 2 == 0 {
+                continue;
+            }
+            let hit = request(&mut s, &plan["sample"][0]);
+            assert_eq!(hit["stop"]["by"], "0:0x50E1");
+            let stack = request(&mut s, &json!({"cmd":"stack"}));
+            for (i, call, target) in [(0, "0:0x3A42", "0:0x4D9C"), (1, "0:0x29A9", "0:0x362E")] {
+                assert_eq!(stack["frames"][i]["call"], call);
+                assert_eq!(stack["frames"][i]["target"], target);
+            }
+            let c = request(&mut s, &json!({"cmd":"charge"}));
+            assert_eq!(c["publications"], (edge - 1) / 2);
+            assert_eq!(c["fill"]["age_states"], 0);
+            let t = c["fill"]["states"].as_u64().unwrap();
+            if edge == 7 {
+                deadline = t + c["max_age_states"].as_u64().unwrap();
+                assert_eq!(deadline, 3_715_202);
+            }
+            if edge == 9 {
+                assert!(applied < reset && reset < deadline);
+                assert_eq!(applied, if feedback { 3_714_745 } else { 3_712_867 });
+                assert_eq!(reset - applied, if feedback { 179 } else { 147 });
+                assert_eq!(t - reset, 2178);
+                if feedback {
+                    assert_eq!(t - deadline, 1900);
+                    assert_eq!(c["shaft"]["stale_after_states"], deadline);
+                    assert_eq!(c["shaft"]["status"], "stale");
+                } else {
+                    assert_eq!(deadline - t, 10);
+                    assert_eq!(c["shaft"]["status"], "running");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "set ODAL1FA_ROM to the local, original compact R6 image"]
+fn foreground_counts_both_edges_but_selects_on_qualified_falls() {
+    for (feedback, rpm) in [(false, 1200), (true, 3000)] {
+        let (mut s, plan) = begin(feedback, rpm);
+        assert_eq!(word(&mut s, "byte[0x12D4]"), 0);
+        let polarity = request(&mut s, &json!({"cmd":"read","addr":"1:0x335A","len":1}));
+        assert_eq!(polarity["bytes"], json!([1]));
+        request(&mut s, &plan["observe"][1]);
+        for addr in ["0:0x4E71", "0:0x4E77", "0:0x4E87", "0:0x4E86", "0:0x4E8A"] {
+            request(&mut s, &json!({"cmd":"break","addr":addr}));
+        }
+        let stop = |s: &mut Session, pc: &str| {
+            let event = request(s, &plan["sample"][0]);
+            assert_eq!(event["pc"], pc);
+        };
+        for visit in 1_u64..=261 {
+            if visit > 255 {
+                stop(&mut s, "0:0x4E71");
+                assert_eq!(word(&mut s, "R4A & 255"), 0);
+            }
+            stop(&mut s, "0:0x4E77");
+            assert_eq!(word(&mut s, "byte[0x12D4]"), visit.min(255));
+            assert_eq!(word(&mut s, "R4A & 255"), visit.min(255));
+            let pins = request(&mut s, &json!({"cmd":"inputs"}));
+            let pin = &pins["hsi_activity"][0];
+            assert_eq!(pin["pin"], 0);
+            assert_eq!(pin["total"], visit);
+            let high = pin["recent"].as_array().unwrap().last().unwrap()["high"]
+                .as_bool()
+                .unwrap();
+            assert_eq!(high, visit % 2 == 0);
+            assert_eq!(word(&mut s, "R62 & 1"), u64::from(high));
+            if visit >= 3 {
+                stop(&mut s, "0:0x4E87");
+            }
+            if visit < 3 || high {
+                stop(&mut s, "0:0x4E86");
+            } else {
+                stop(&mut s, "0:0x4E8A");
+                let event = request(&mut s, &plan["sample"][0]);
+                assert_eq!(event["stop"]["by"], "0:0x50E1");
+                let c = request(&mut s, &json!({"cmd":"charge"}));
+                assert_eq!(c["publications"], (visit - 1) / 2);
+                assert_eq!(c["rejected"], 0);
+            }
         }
     }
 }

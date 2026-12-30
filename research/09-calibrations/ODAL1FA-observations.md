@@ -615,6 +615,44 @@ travel rather than resetting phase at handoff. **UNKNOWN:** physical
 tooth positions, controller wiring and absolute phase. This is a
 consistency check of a simulated stimulus, not a waveform capture.
 
+## Foreground dispatch, startup and publication latency
+
+**FACT (O11, R6).** Use the O6 setup, 24576 counts, 200 and 400 N m,
+fixed and feedback. At seeds 240, 300, 320, 400 and 600 allow 12
+attempts; at 1200 and 3000 allow 64. A run that exhausts the instruction
+budget is not a new publication. In 28 experiments, all 694 selected
+stores followed a falling HSI0 transition. Numbering transitions and
+stores from one, store n followed transition 2n+1. At 0:3651, 1620
+had cleared and the captured time matched the applied state divided by
+32, rounded down. The observed stack was 0:29A9 to 0:362E, then
+0:3A42 to 0:4D9C. The falling path passed 0:369F and the calculation
+passed 0:5040, the normal store at 0:50AB and selection at 0:50E1.
+The delay to completion ranged from 2232 to 4013 states.
+
+**FACT (O12, R6).** The first fall and rise also reached the calculation
+entry but returned before selection. Watch byte 12D4 at 0:4E73 and
+break at 0:4E77, 0:4E86, 0:4E87 and 0:4E8A. The counter advances on
+both edges and values below three return immediately. The stock
+byte read at 1:335A was one. The path through 0:4E87 returned when
+R62 bit zero was set and continued when clear. In 261 visits in each
+of four 1200/3000 fixed/feedback runs at 200 N m, each had 130
+publications. After visit 255, the path at 0:4E71 corrected the
+wrap, retaining 255. The counter did not start qualification again.
+
+**FACT (O11 regression).** At 300 and 200 N m, the feedback fall
+for the fourth publication was 1878 states later than with fixed
+input. Its delay to 0:3651 increased from 147 to 179 states. Both
+then took 2178 states to publish. The fixed publication preceded
+the 50 ms model deadline by ten states; feedback missed by 1900.
+Both falls preceded the deadline. See the two dispatch regressions
+in `charge_odal.rs`.
+
+**INFERENCE:** the initial count and captured level qualify foreground
+charge updates in these experiments. Confirm wider use with other
+stock images and input histories. **UNKNOWN:** actual tooth and sync
+phase, intent of the selector byte, and other paths under untested
+conditions. No selector changes or controller patches were used.
+
 ## Speed loss is not a fill or a shaft update
 
 **FACT (O1, original R6, 9 million model states/s).** Keep the P2 pair
