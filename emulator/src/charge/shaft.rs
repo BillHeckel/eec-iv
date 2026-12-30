@@ -1,0 +1,190 @@
+//! Open-loop, even-fire, four-stroke dynamometer projection. Work is
+//! distributed over a sector, not delivered as an impulse at a RAM write.
+use super::cell::Cell;
+use super::{field, ChargeError, ChargePlant, CycleStatus, Fill};
+use crate::toml::Value;
+use std::f64::consts::PI;
+
+#[derive(Clone, Debug)]
+pub(super) struct Drive {
+    src: String,
+    order: Vec<u32>,
+    inertia: f64,
+    load: f64,
+    limit: f64,
+}
+
+impl Drive {
+    pub(super) fn parse(value: &Value, order: Vec<u32>) -> Result<Self, ChargeError> {
+        let Value::Table(t) = value else { return Err(field("shaft")) };
+        if t.entries.len() != 4 { return Err(field("shaft fields")) }
+        let src = t.get("src").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or_else(|| field("shaft.src"))?;
+        let number = |k: &str, lo: f64, hi: f64| {
+            t.get(k).and_then(Value::as_f64).filter(|v| (lo..=hi).contains(v)).ok_or_else(|| field(k))
+        };
+        Ok(Self {
+            src: src.into(), order,
+            inertia: number("inertia_kg_m2", 0.001, 1e4)?,
+            load: number("load_nm", 0.0, 1e5)?,
+            limit: number("max_rpm", 1.0, 20000.0)? * PI / 30.0,
+        })
+    }
+
+    fn sector(&self) -> f64 { 4.0 * PI / self.order.len() as f64 }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShaftStatus {
+    Running,
+    Stalled,
+    Limit,
+    Stale,
+    LostSignal,
+    Invalid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShaftReading {
+    pub status: ShaftStatus,
+    pub origin_states: u64,
+    pub rpm: f64,
+    pub angle_deg: f64,
+    pub kinetic_j: f64,
+    /// Accumulated shaft work, including the fractional sector.
+    pub brake_j: f64,
+    pub load_j: f64,
+    /// Only completed sectors are counted here. A misfire still turns the crank.
+    pub completed: u64,
+    pub burned: u64,
+    pub air_kg: f64,
+    pub last_cylinder: Option<u32>,
+    pub latched_states: u64,
+    pub latched_raw: u16,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Rotor {
+    reading: ShaftReading,
+    // All partial-sector results are recomputed from this anchor. A stop,
+    // query or split run does not round time or re-sample the cylinder.
+    start_s: f64,
+    omega: f64,
+    prior_j: f64,
+    torque: f64,
+    misfire: bool,
+    mass_kg: f64,
+}
+
+impl Rotor {
+    fn new(cell: &Cell, d: &Drive, f: Fill) -> Self {
+        let omega = f.rpm * PI / 30.0;
+        let mut r = Self {
+            reading: ShaftReading {
+                status: ShaftStatus::Running, origin_states: f.states, rpm: f.rpm, angle_deg: 0.0,
+                kinetic_j: 0.5 * d.inertia * omega * omega, brake_j: 0.0, load_j: 0.0,
+                completed: 0, burned: 0, air_kg: 0.0, last_cylinder: None,
+                latched_states: f.states, latched_raw: f.raw,
+            },
+            start_s: 0.0, omega, prior_j: 0.0, torque: 0.0, misfire: true, mass_kg: 0.0,
+        };
+        if omega >= d.limit {
+            r.reading.status = ShaftStatus::Limit;
+        } else {
+            r.latch(cell, f);
+        }
+        r
+    }
+
+    fn latch(&mut self, cell: &Cell, f: Fill) {
+        let CycleStatus::Point(c) = cell.evaluate(f, self.omega * 30.0 / PI) else {
+            self.reading.status = ShaftStatus::Invalid;
+            return;
+        };
+        self.reading.latched_states = f.states;
+        self.reading.latched_raw = f.raw;
+        self.torque = c.brake_nm;
+        self.misfire = c.output.misfire;
+        self.mass_kg = c.input.m_air;
+    }
+
+    fn advance(&mut self, cell: &Cell, d: &Drive, f: Fill, clock: u64, now: u64) {
+        use ShaftStatus::*;
+        let expiry = f.states.saturating_add(cell.max_age);
+        let target = now.min(expiry).saturating_sub(self.reading.origin_states) as f64 / clock as f64;
+        let step = d.sector();
+        while self.reading.status == Running && target > self.start_s {
+            let alpha = (self.torque - d.load) / d.inertia;
+            // w1² = w0² + 2 a theta. Solve by mean speed, avoiding
+            // cancellation for nearly balanced loads and division by zero.
+            let w2 = self.omega * self.omega + 2.0 * alpha * step;
+            let (duration, end, state) = if w2 <= 0.0 {
+                (-self.omega / alpha, 0.0, Stalled)
+            } else if w2 >= d.limit * d.limit {
+                ((d.limit - self.omega) / alpha, d.limit, Limit)
+            } else {
+                let w = w2.sqrt();
+                (2.0 * step / (self.omega + w), w, Running)
+            };
+            let edge = self.start_s + duration;
+            if !edge.is_finite() || edge <= self.start_s {
+                self.reading.status = Invalid;
+                return;
+            }
+            let crossed = target >= edge;
+            let dt = if crossed { duration } else { target - self.start_s };
+            let w = if crossed { end } else { self.omega + alpha * dt };
+            let delta = if crossed && state == Running { step } else { (self.omega + w) * dt * 0.5 };
+            let r = &mut self.reading;
+            let angle = step * r.completed as f64 + delta;
+            r.angle_deg = angle.to_degrees();
+            r.rpm = w * 30.0 / PI;
+            r.kinetic_j = 0.5 * d.inertia * w * w;
+            r.brake_j = self.prior_j + self.torque * delta;
+            r.load_j = d.load * angle;
+            if !crossed { break }
+            if state != Running {
+                r.status = state;
+                return;
+            }
+            r.last_cylinder = Some(d.order[(r.completed % d.order.len() as u64) as usize]);
+            r.completed += 1;
+            r.burned += u64::from(!self.misfire);
+            r.air_kg += self.mass_kg;
+            self.start_s = edge;
+            self.omega = end;
+            self.prior_j = r.brake_j;
+            self.latch(cell, f);
+        }
+        if now > expiry && self.reading.status == Running {
+            self.reading.status = Stale;
+        }
+    }
+}
+
+impl ChargePlant {
+    pub fn shaft_scenario(&self) -> Option<&str> {
+        self.engine.as_ref()?.drive.as_ref().map(|d| d.src.as_str())
+    }
+
+    pub fn shaft(&self) -> Option<ShaftReading> {
+        self.rotor.as_ref().map(|r| r.reading)
+    }
+
+    pub(super) fn shaft_signal(&mut self) {
+        let Some(cell) = &self.engine else { return };
+        let Some(d) = &cell.drive else { return };
+        match (self.rotor.as_mut(), self.last.filter(|f| f.rpm > 0.0)) {
+            (None, Some(f)) => self.rotor = Some(Rotor::new(cell, d, f)),
+            (Some(r), None) if r.reading.status == ShaftStatus::Running => r.reading.status = ShaftStatus::LostSignal,
+            _ => {}
+        }
+    }
+
+    pub(crate) fn advance_shaft(&mut self, now: u64) {
+        if let (Some(r), Some(cell), Some(f)) = (&mut self.rotor, &self.engine, self.last) {
+            if let Some(d) = &cell.drive {
+                r.advance(cell, d, f, self.profile.clock, now);
+            }
+        }
+    }
+}

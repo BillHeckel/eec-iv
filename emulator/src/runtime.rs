@@ -602,6 +602,11 @@ impl Runtime {
             }
         }
         harvest(st, sto_line);
+        // Between charge writes the input is constant. Resolve overdue
+        // crank edges also on debugger stops and runs with no new store.
+        if let Some(p) = st.charge.as_mut() {
+            p.advance_shaft(st.cpu.states);
+        }
         t.states = st.cpu.states - start;
         t
     }

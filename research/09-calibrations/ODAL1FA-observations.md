@@ -56,6 +56,32 @@ spark, cam phasing or torque here. Input sweeps are diagnostic comparisons,
 not necessarily mutually consistent steady operating points. The 50 ms
 age cutoff is an experiment policy, not a decoded firmware timeout.
 
+## Open-loop loaded shaft
+
+**FACT (S6, simulation only).** Repeat C6 with the [shaft section](ODAL1FA/shaft.toml)
+appended to the cell, then repeat on fresh loads with only the resisting
+torque changed from 200 to 400 N m. See the [command example](../../emulator/bench/README.md#optional-loaded-shaft).
+All 128 sampled publications matched the respective C6 raw charge, time,
+source, speed and load ratio. There were 32 waiting observations and 96
+rotating observations. In 34 of the latter the latest raw charge differed
+from the one already latched. Substituting the new word retroactively
+would give different work. The larger load reduced final shaft speed in
+all four comparisons without changing the controller's input waveform.
+
+**INFERENCE (model).** One assumed even-fire sector covers 90 crank
+degrees. The projected speed follows angular acceleration equal to net
+torque divided by inertia. Over a sector, the equivalent all-cylinder
+brake torque times the sector angle in radians gives one cylinder's net
+work. The energy check is final minus initial kinetic energy equal to
+brake work minus load work, including partial sectors. There is no extra
+factor of eight. The 1 kg m² combined inertia and the two brake loads are
+explicit experiments, not measured engine or drivetrain parameters.
+
+**UNKNOWN.** The [family redline](https://help.summitracing.com/knowledgebase/article/SR-05467/en-us)
+only bounds the projection. No limiter, controller synchronization,
+measured actuator response, engine start, sustained idle or load tracking
+is implied. The original diagnostic generators still drive the image.
+
 ## Reproducing the input conditions
 
 **FACT (P0 to P7).** Use a fresh load for each condition. P0 and P1

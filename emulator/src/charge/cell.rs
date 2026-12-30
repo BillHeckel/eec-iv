@@ -14,7 +14,8 @@ pub(super) struct Cell {
     conditions: CycleIn,
     manifold_pa: f64,
     exhaust_pa: f64,
-    max_age: u64,
+    pub(super) max_age: u64,
+    pub(super) drive: Option<super::shaft::Drive>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,14 +74,15 @@ impl Cell {
         let manifold_pa = number("manifold_pa", 1.0, 2e6)?;
         let exhaust_pa = number("exhaust_pa", 1.0, 2e6)?;
         let max_age = (number("max_age_ms", 0.001, 10000.0)? * profile.clock as f64 / 1000.0).floor() as u64;
-        if t.entries.len() != 13 || max_age == 0 { return Err(field("cell fields or age")) }
+        let drive = t.get("shaft").map(|v| super::shaft::Drive::parse(v, def.firing_order.clone())).transpose()?;
+        if t.entries.len() != 13 + usize::from(drive.is_some()) || max_age == 0 { return Err(field("cell fields or age")) }
         Ok(Self {
             id: def.id.clone(), src: src.into(), pre: EnginePre::new(&CycleEngine::from_def(&def), 0.5),
-            conditions, manifold_pa, exhaust_pa, max_age,
+            conditions, manifold_pa, exhaust_pa, max_age, drive,
         })
     }
 
-    fn evaluate(&self, f: Fill, rpm: f64) -> CycleStatus {
+    pub(super) fn evaluate(&self, f: Fill, rpm: f64) -> CycleStatus {
         if rpm <= 0.0 { return CycleStatus::Stopped }
         let input = CycleIn { rpm, m_air: f.grams * 0.001, ..self.conditions };
         let output = cycle(&self.pre, &input);
@@ -96,6 +98,7 @@ impl ChargePlant {
     /// Validate both documents before replacing an existing model.
     pub fn set_engine(&mut self, engine: &str, cell: &str) -> Result<(), ChargeError> {
         self.engine = Some(Arc::new(Cell::parse(&self.profile, engine, cell)?));
+        self.rotor = None;
         Ok(())
     }
 

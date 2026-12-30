@@ -10,7 +10,9 @@ use std::fmt;
 use std::sync::Arc;
 
 mod cell;
+mod shaft;
 pub use cell::{ChargeCycle, CycleStatus};
+pub use shaft::{ShaftReading, ShaftStatus};
 
 pub const MAX_PROFILE_BYTES: usize = 16384;
 
@@ -149,7 +151,7 @@ impl ChargeProfile {
         }
         if cpu.bus.peek_at(self.count_at) != self.cylinders { return Err(Mismatch("cylinder count")) }
         if self.reference(cpu) == 0 { return Err(Mismatch("nonzero reference")) }
-        Ok(ChargePlant { profile: Arc::new(self), last: None, publications: 0, rejected: 0, engine: None })
+        Ok(ChargePlant { profile: Arc::new(self), last: None, publications: 0, rejected: 0, engine: None, rotor: None })
     }
 }
 
@@ -173,6 +175,7 @@ pub struct Fill {
 pub struct ChargePlant {
     profile: Arc<ChargeProfile>,
     engine: Option<Arc<cell::Cell>>,
+    rotor: Option<shaft::Rotor>,
     last: Option<Fill>,
     publications: u64,
     rejected: u64,
@@ -186,6 +189,7 @@ impl ChargePlant {
     pub fn rejected(&self) -> u64 { self.rejected }
 
     pub(crate) fn restart(&mut self) {
+        self.rotor = None;
         self.last = None;
         self.publications = 0;
         self.rejected = 0;
@@ -198,6 +202,9 @@ impl ChargePlant {
 
     /// Called only after a successful instruction at the declared writer.
     pub(crate) fn published(&mut self, cpu: &Cpu) {
+        // Advance with the previous signal first. A store cannot change the
+        // charge already latched by a cylinder, even at a coincident edge.
+        self.advance_shaft(cpu.states);
         let p = &self.profile;
         self.publications += 1;
         let byte = |a| cpu.bus.peek65(0, a); // common area below 0x2000
@@ -210,6 +217,7 @@ impl ChargePlant {
             || reference == 0 || cpu.bus.peek_at(p.count_at) != p.cylinders {
             self.rejected += 1;
             self.last = None;
+            self.shaft_signal();
             return;
         }
         let speed_raw = word(p.speed);
@@ -222,5 +230,6 @@ impl ChargePlant {
             // One induction per cylinder in two revolutions, g/min to kg/h.
             cyl_air_kgh: grams * rpm * f64::from(p.cylinders) * 0.03,
         });
+        self.shaft_signal();
     }
 }

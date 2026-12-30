@@ -8,14 +8,18 @@ fn fixture(raw: u16, reference: u16) -> (Session, String) {
 }
 
 fn generated(raw: u16, reference: u16, cylinders: u8, speed: u16) -> (Session, String) {
+    program(raw, reference, cylinders, speed, true)
+}
+
+fn program(raw: u16, reference: u16, cylinders: u8, speed: u16, repeat: bool) -> (Session, String) {
     let mut s = Session::new();
     let mut image = vec![0xff; 0x36000];
     let [lo, hi] = raw.to_le_bytes();
     let [sl, sh] = speed.to_le_bytes();
     // Load source R30, load speed R36, store R30 through the odd direct
-    // spelling of 0142, then jump back to just the store.
+    // spelling of 0142, then jump back to the store or loop without publishing.
     image[0x28000..0x2800d].copy_from_slice(&[
-        0xa1, lo, hi, 0x30, 0xa1, sl, sh, 0x36, 0xc0, 0x43, 0x30, 0x27, 0xfb,
+        0xa1, lo, hi, 0x30, 0xa1, sl, sh, 0x36, 0xc0, 0x43, 0x30, 0x27, if repeat { 0xfb } else { 0xfe },
     ]);
     image[0xe800..0xe802].copy_from_slice(&reference.to_le_bytes());
     image[0xe802] = cylinders;
@@ -56,13 +60,134 @@ fn plant(s: &Session) -> &eec_emu::charge::ChargePlant {
 
 const ENGINE: &str = include_str!("../definitions/engines/ford-modular-5.4-sohc-3v.toml");
 const CELL: &str = include_str!("../../research/09-calibrations/ODAL1FA/cell.toml");
+const SHAFT: &str = include_str!("../../research/09-calibrations/ODAL1FA/shaft.toml");
 
 fn cell_session(raw: u16, reference: u16, speed: u16) -> Session {
-    let (mut s, text) = generated(raw, reference, 8, speed);
+    configured(raw, reference, speed, true, CELL.into())
+}
+
+fn configured(raw: u16, reference: u16, speed: u16, repeat: bool, cell: String) -> Session {
+    let (mut s, text) = program(raw, reference, 8, speed, repeat);
     let profile = text.replace("litres = 1.6", "litres = 5.4").replace("valves_per_cylinder = 2", "valves_per_cylinder = 3");
     s.execute(Command::ChargePlant { profile: Some(profile) }).unwrap();
-    s.execute(Command::ChargeEngine { engine: ENGINE.into(), cell: CELL.into() }).unwrap();
+    s.execute(Command::ChargeEngine { engine: ENGINE.into(), cell }).unwrap();
     s
+}
+
+fn shaft(raw: u16, repeat: bool, load: u32) -> Session {
+    let cell = format!("{CELL}\n{SHAFT}").replace("load_nm = 200", &format!("load_nm = {load}"));
+    configured(raw, 1200, 2400, repeat, cell)
+}
+
+fn seconds(s: &mut Session, dt: f64) {
+    s.execute(Command::Run(RunLength::Seconds(dt))).unwrap();
+}
+
+#[test]
+fn shaft_uses_crank_angle_not_publication_count() {
+    use eec_emu::charge::ShaftStatus;
+    let mut s = shaft(1000, true, 200);
+    run(&mut s, 3);
+    let initial = plant(&s).shaft().unwrap();
+    assert_eq!((initial.rpm, initial.completed, initial.last_cylinder), (1200.0, 0, None));
+    let mut order = Vec::new();
+    let mut n = 0;
+    for _ in 0..115 {
+        seconds(&mut s, 0.001);
+        let r = plant(&s).shaft().unwrap();
+        assert_eq!(r.status, ShaftStatus::Running);
+        assert!((r.kinetic_j - initial.kinetic_j - r.brake_j + r.load_j).abs() < 1e-8);
+        assert_eq!((r.angle_deg / 90.0).floor() as u64, r.completed);
+        assert!((r.air_kg - r.completed as f64 * 0.00045359237).abs() < 1e-15);
+        assert_eq!(r.burned, r.completed);
+        if r.completed > n {
+            order.push(r.last_cylinder.unwrap());
+            n = r.completed;
+        }
+        if n == 8 { break }
+    }
+    assert_eq!(order, [1, 3, 7, 2, 6, 5, 4, 8]);
+    assert!(plant(&s).publications() > 8);
+    assert!(plant(&s).shaft().unwrap().rpm > 1200.0);
+    assert_eq!(plant(&s).fill().unwrap().rpm, 1200.0);
+}
+
+#[test]
+fn shaft_replays_across_partial_sectors_load_and_reset() {
+    let mut s = shaft(1000, true, 200);
+    run(&mut s, 4000);
+    s.execute(Command::Snapshot { name: "moving".into() }).unwrap();
+    run(&mut s, 40000);
+    let end = plant(&s).shaft().unwrap();
+    assert!(end.completed > 0);
+    s.execute(Command::Restore { name: "moving".into() }).unwrap();
+    run(&mut s, 12345);
+    let a = s.execute(Command::Charge).unwrap();
+    assert_eq!(s.execute(Command::Charge).unwrap(), a);
+    run(&mut s, 27655);
+    assert_eq!(plant(&s).shaft().unwrap(), end);
+    let mut loaded = shaft(1000, true, 400);
+    run(&mut loaded, 44000);
+    assert!(plant(&loaded).shaft().unwrap().rpm < 1200.0);
+    assert_eq!(plant(&loaded).fill(), plant(&s).fill());
+    s.execute(Command::Reset).unwrap();
+    assert_eq!(plant(&s).shaft(), None);
+    run(&mut s, 44000);
+    assert_eq!(plant(&s).shaft().unwrap(), end);
+}
+
+#[test]
+fn stale_stall_and_limit_freeze_instead_of_reseeding() {
+    use eec_emu::charge::ShaftStatus;
+    let mut s = shaft(1000, false, 200);
+    seconds(&mut s, 0.06);
+    assert_eq!(plant(&s).publications(), 1);
+    let stale = plant(&s).shaft().unwrap();
+    assert_eq!(stale.status, ShaftStatus::Stale);
+    assert_eq!(stale.completed, 4);
+    seconds(&mut s, 0.02);
+    assert_eq!(plant(&s).shaft().unwrap(), stale);
+    // With light braking an unfuelled rotor completes a motored sector.
+    let mut s = shaft(0, true, 200);
+    seconds(&mut s, 0.02);
+    let coast = plant(&s).shaft().unwrap();
+    assert_eq!((coast.completed, coast.burned, coast.air_kg), (1, 0, 0.0));
+    assert!(coast.brake_j < 0.0 && coast.rpm < 1200.0);
+    // The initial kinetic energy cannot cover a full 90 degrees of
+    // brake load plus pumping and friction. Check the partial travel.
+    let mut s = shaft(0, true, 5000);
+    run(&mut s, 3);
+    let initial = plant(&s).shaft().unwrap();
+    let eec_emu::charge::CycleStatus::Point(c) = plant(&s).cycle_at(initial.origin_states) else { panic!("no cycle") };
+    let angle = initial.kinetic_j / (5000.0 - c.brake_nm);
+    assert!(angle < std::f64::consts::FRAC_PI_2);
+    seconds(&mut s, 0.04);
+    let stop = plant(&s).shaft().unwrap();
+    assert_eq!(stop.status, ShaftStatus::Stalled);
+    assert_eq!((stop.rpm, stop.burned, stop.air_kg), (0.0, 0, 0.0));
+    assert_eq!(stop.completed, 0);
+    assert!((stop.angle_deg - angle.to_degrees()).abs() < 1e-9);
+    assert!((initial.kinetic_j + stop.brake_j - stop.load_j).abs() < 1e-8);
+    run(&mut s, 50);
+    assert_eq!(plant(&s).shaft().unwrap(), stop);
+    let mut s = configured(1000, 1200, 2400, true, format!("{CELL}\n{SHAFT}").replace("max_rpm = 6000", "max_rpm = 1201"));
+    seconds(&mut s, 0.01);
+    let limit = plant(&s).shaft().unwrap();
+    assert_eq!(limit.status, ShaftStatus::Limit);
+    assert!((limit.rpm - 1201.0).abs() < 1e-10);
+    assert_eq!(limit.completed, 0);
+}
+
+#[test]
+fn reject_bad_shaft_atomically_and_do_not_start_at_zero_speed() {
+    let mut s = configured(1000, 1200, 0, true, format!("{CELL}\n{SHAFT}"));
+    run(&mut s, 500);
+    assert!(plant(&s).shaft_scenario().is_some() && plant(&s).shaft().is_none());
+    let before = s.execute(Command::Charge).unwrap();
+    for bad in [SHAFT.replace("= 1.0", "= 0"), SHAFT.replace("= 200", "= -1"), format!("{SHAFT}\nrpm = 1200")] {
+        assert!(s.execute(Command::ChargeEngine { engine: ENGINE.into(), cell: format!("{CELL}\n{bad}") }).is_err());
+    }
+    assert_eq!(s.execute(Command::Charge).unwrap(), before);
 }
 
 #[test]

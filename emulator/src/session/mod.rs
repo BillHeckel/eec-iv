@@ -1256,9 +1256,28 @@ impl Session {
     }
 
     fn charge_status(&self) -> Value {
-        use crate::charge::CycleStatus;
+        use crate::charge::{CycleStatus, ShaftStatus};
         let Some(p) = &self.st().charge else { return map([("attached", false.into())]) };
         let profile = p.profile();
+        let shaft = p.shaft_scenario().map_or(Value::Null, |src| {
+            let Some(r) = p.shaft() else { return map([("scenario", src.into()), ("status", "waiting".into())]) };
+            let state = match r.status {
+                ShaftStatus::Running => "running",
+                ShaftStatus::Stalled => "stalled",
+                ShaftStatus::Limit => "limit",
+                ShaftStatus::Stale => "stale",
+                ShaftStatus::LostSignal => "lost_signal",
+                ShaftStatus::Invalid => "invalid",
+            };
+            map([
+                ("scenario", src.into()), ("status", state.into()), ("origin_states", r.origin_states.into()),
+                ("rpm", r.rpm.into()), ("angle_deg", r.angle_deg.into()), ("kinetic_j", r.kinetic_j.into()),
+                ("brake_j", r.brake_j.into()), ("load_j", r.load_j.into()), ("completed", r.completed.into()),
+                ("burned", r.burned.into()), ("air_kg", r.air_kg.into()),
+                ("last_cylinder", r.last_cylinder.map_or(Value::Null, Value::from)),
+                ("latched_states", r.latched_states.into()), ("latched_raw", r.latched_raw.into()),
+            ])
+        });
         let engine = p.engine_info().map_or(Value::Null, |(id, src)| {
             let (status, point) = match p.cycle_at(self.st().cpu.states) {
                 CycleStatus::Detached | CycleStatus::Waiting => ("waiting", Value::Null),
@@ -1286,6 +1305,7 @@ impl Session {
             ("litres", Value::Num(profile.litres)), ("cylinders", profile.cylinders.into()),
             ("valves_per_cylinder", profile.valves_per_cylinder.into()),
             ("engine", engine),
+            ("shaft", shaft),
             ("publications", p.publications().into()), ("rejected", p.rejected().into()), ("fill", fill),
         ])
     }

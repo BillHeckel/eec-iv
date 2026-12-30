@@ -685,11 +685,46 @@ publications supply mass and speed. Neither can be overridden in the cell.
 
 `charge` now includes `engine.status`. A `conditional` point reports one
 closed cycle at the sampled speed and the mean brake torque if all cylinders
-repeated it. No crank is advanced, and a second read does not add work.
+repeated it. Reading the point never advances the crank or adds work.
 `waiting`, `stopped`, `stale` (age exceeds the cell limit or time regressed)
 and `invalid` return a null point. A fresh zero mass at nonzero speed
 instead returns a misfire with no fuel heat. Replacing the charge profile
 removes the optional engine. This does not bind the normal ledger `plant`.
+
+#### Optional loaded shaft
+
+For an open-loop, even-fire experiment, send this request **instead** of
+the point-only request. A new engine attachment starts a new experiment.
+
+```sh
+jq -nc --rawfile engine definitions/engines/ford-modular-5.4-sohc-3v.toml \
+  --rawfile cell ../research/09-calibrations/ODAL1FA/cell.toml \
+  --rawfile shaft ../research/09-calibrations/ODAL1FA/shaft.toml \
+  '{cmd:"charge_engine",engine:$engine,cell:($cell+"\n"+$shaft)}'
+```
+
+The optional `[shaft]` section requires `src`, combined inertia
+`inertia_kg_m2`, constant resisting torque `load_nm` and a projection
+boundary `max_rpm`. Both inputs and resulting motion are simulated. The first
+positive-speed publication after attachment seeds the shaft. After that,
+`fill.rpm` remains the controller estimate, while `shaft.rpm` follows
+mechanical work. No speed or phase is fed back to the controller.
+
+Each sector spans 720 degrees divided by cylinder count. At the sector
+start the model latches the most recent accepted air mass, evaluates the
+cycle at shaft speed and treats its mean brake torque as constant over
+the sector. It resolves crossings before accepting a new publication, so
+a coincident store affects a later sector. The first sector is the first
+entry in the engine's mechanical firing order, not a measured sync edge.
+
+Read `charge.shaft` (the `shaft` field of the `charge` reply). `angle_deg`,
+`brake_j`, `load_j` and `kinetic_j` include fractional travel. `completed`,
+`burned`, `last_cylinder` and `air_kg` count completed sectors only.
+`latched_states` and `latched_raw` identify the charge used for the
+current sector. Missing configuration returns null; `waiting` precedes
+motion. A stall, the projection boundary, signal loss, stale data or
+invalid math ends the experiment without automatic re-seeding. A reset
+clears the trajectory. Snapshots include the partial sector.
 
 ### engine
 
