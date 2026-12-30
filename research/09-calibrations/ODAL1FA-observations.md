@@ -683,6 +683,37 @@ assigning a physical timeout. **UNKNOWN:** physical timebase of 1620,
 real sensor phasing and engine stall state. The model cutoff is a
 separate experiment policy, not this controller check.
 
+## Returning inputs after speed loss
+
+**FACT (O13, R6).** In separate fixed-input experiments at 600,
+1200 and 3000 with the same 200 N m cell, remove the pair after
+publication 16 as in O1, leaving HSI0 low. Restore both generators
+at the first speed clear return (0:33D1), counter clear return
+(8:3380), or crank preparation return (8:33BA). Observe 12D4,
+075C, 10BA and applied transitions. The speed clear left 12D4 at
+33 in all three cases. That value alone did not predict the first
+new publication.
+
+At 1200, restoring at the first speed clear preserved the count
+through the first returning rise. The following fall published
+from the boot crank preparation. Restoring after the counter clear
+instead required four transitions, ending at count four, and used
+the new preparation. At 600 and 3000, even when requesting input
+at the first speed clear, 8:337C cleared the count before the
+first returning rise. The watch in `charge_odal.rs` checks this
+ordering. The first returning publication selected 4353 in all
+nine cases, despite the different calculation times.
+
+Each controller produced 12 more selected writes. The shaft retained
+its earlier stale reading in all 108 observations. The inputs here
+came from an external generator, not from a restarted shaft.
+
+**INFERENCE:** eligibility depends on whether the background clear
+ran before the new capture, not simply whether speed reached zero.
+Repeat with more phases of the last input and other stock conditions
+to test generality. **UNKNOWN:** starter work, re-engagement phase
+and physical hot restart. No automatic shaft reseeding is implied.
+
 ## Monitor and transmission limits
 
 **FACT (M0).** From reset without generators, the two 0:C02B stops

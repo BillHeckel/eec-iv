@@ -1,4 +1,4 @@
-//! Local-image regressions for S6, FB6 and O1 through O12. No ROM in
+//! Local-image regressions for S6, FB6 and O1 through O13. No ROM in
 //! the test or executable. The recipe contains only bench requests.
 use eec_bench::{handle_line, parse_command, replay};
 use eec_emu::session::{BankLayout, Command, Session};
@@ -435,6 +435,80 @@ fn foreground_counts_both_edges_but_selects_on_qualified_falls() {
                 assert_eq!(c["rejected"], 0);
             }
         }
+    }
+}
+
+#[test]
+#[ignore = "set ODAL1FA_ROM to the local, original compact R6 image"]
+fn returning_input_can_requalify_fill_but_cannot_restart_an_expired_shaft() {
+    // Stop the fixed pair with crank low, then restore it at a controller
+    // event. An input request and its first applied edge are not simultaneous.
+    for (rpm, resume, prepared) in [
+        (600, "0:0x33D1", 12_882_120),
+        (1200, "0:0x33D1", 209_724),
+        (3000, "0:0x33D1", 9_491_017),
+        (1200, "8:0x33BA", 11_095_953),
+    ] {
+        let (mut s, plan) = begin(false, rpm);
+        request(&mut s, &plan["observe"][1]);
+        for _ in 0..16 {
+            let event = request(&mut s, &plan["sample"][0]);
+            assert_eq!(event["stop"]["by"], "0:0x50E1");
+        }
+        let last = word(&mut s, "states");
+        assert_eq!(word(&mut s, "byte[0x12D4]"), 33);
+        for q in [
+            json!({"cmd":"set_hsi","pins":254}),
+            json!({"cmd":"set_pip_rpm","rpm":0,"pips_per_rev":4}),
+            json!({"cmd":"set_hsi_wave","pin":6,"hz":0}),
+            json!({"cmd":"break","addr":resume}),
+        ] {
+            request(&mut s, &q);
+        }
+        let hit = request(&mut s, &json!({"cmd":"run","instructions":3_200_000}));
+        assert_eq!(hit["pc"], resume);
+        let frozen = request(&mut s, &json!({"cmd":"charge"}));
+        assert_eq!(frozen["publications"], 16);
+        assert_eq!(frozen["speed_update"]["raw"], 0);
+        assert_eq!(frozen["shaft"]["status"], "stale");
+        assert_eq!(frozen["shaft"]["stale_after_states"], last + 450_000);
+        let at_clear = resume == "0:0x33D1";
+        assert_eq!(word(&mut s, "byte[0x12D4]"), if at_clear { 33 } else { 0 });
+        request(&mut s, &json!({"cmd":"unbreak"}));
+        request(
+            &mut s,
+            &json!({"cmd":"watch","on":"write","addr":"0x12D4","len":1}),
+        );
+        for q in &plan["stimulus"].as_array().unwrap()[2..] {
+            request(&mut s, q);
+        }
+        let retained = at_clear && rpm == 1200;
+        if at_clear && !retained {
+            let reset = request(&mut s, &plan["sample"][0]);
+            assert_eq!(reset["stop"]["by"], "8:0x337C");
+            assert_eq!(word(&mut s, "byte[0x12D4]"), 0);
+            let pins = request(&mut s, &json!({"cmd":"inputs"}));
+            assert_eq!(pins["hsi_activity"][0]["total"], 33);
+        }
+        let needed = if retained { 2 } else { 4 };
+        for edge in 1..=needed {
+            let hit = request(&mut s, &plan["sample"][0]);
+            assert_eq!(hit["stop"]["by"], "0:0x4E73");
+            assert_eq!(
+                word(&mut s, "byte[0x12D4]"),
+                if retained { 33 + edge } else { edge }
+            );
+            let pins = request(&mut s, &json!({"cmd":"inputs"}));
+            assert_eq!(pins["hsi_activity"][0]["total"], 33 + edge);
+        }
+        let hit = request(&mut s, &plan["sample"][0]);
+        assert_eq!(hit["stop"]["by"], "0:0x50E1");
+        let c = request(&mut s, &json!({"cmd":"charge"}));
+        assert_eq!(c["publications"], 17);
+        assert_eq!(c["fill"]["source"], "crank");
+        assert_eq!(c["fill"]["source_states"], prepared);
+        assert_eq!(c["fill"]["raw"], 4353);
+        assert_eq!(c["shaft"], frozen["shaft"]);
     }
 }
 
