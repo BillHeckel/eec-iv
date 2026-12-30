@@ -40,6 +40,17 @@ struct Source {
     name: String,
     word: u16,
     flag: Option<(u16, u8)>,
+    site: Option<(Addr, u16)>,
+}
+
+/// Only configured sources need an instruction hook. Keep history in
+/// the bound plant, never in the profile shared across saved states.
+#[derive(Clone, Debug)]
+struct SourceClock {
+    source: usize,
+    writer: Addr,
+    next_pc: u16,
+    observed: Option<(u64, u16)>,
 }
 
 /// One specific export. Addresses are physical RAM or explicit CPU bank:ROM.
@@ -138,16 +149,30 @@ impl ChargeProfile {
             let Value::Table(r) = row else { return Err(bad()) };
             let name = r.get("name").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or_else(bad)?;
             let word = r.get("word").and_then(Value::as_str).and_then(|s| ram(s, true)).ok_or_else(bad)?;
-            let flag = if index + 1 == rows.len() && r.entries.len() == 2 {
+            let site = if r.get("writer").is_some() || r.get("next_pc").is_some() {
+                let addr = |k| r.get(k).and_then(Value::as_str).and_then(|v| Addr::parse(v).ok()).ok_or_else(bad);
+                let at = addr("writer")?;
+                let end = addr("next_pc")?;
+                if at.bank.is_none() || at.addr < 0x2000 || at.bank != end.bank
+                    || !matches!(end.addr.checked_sub(at.addr), Some(1..=7))
+                    || at == writer || speed_sites.iter().any(|&(other, _)| other == at)
+                    || sources.iter().any(|s: &Source| s.site.is_some_and(|(other, _)| other == at))
+                {
+                    return Err(bad());
+                }
+                Some((at, end.addr))
+            } else { None };
+            let fields = if site.is_some() { 4 } else { 2 };
+            let flag = if index + 1 == rows.len() && r.entries.len() == fields {
                 None
             } else {
-                if r.entries.len() != 4 { return Err(bad()) }
+                if r.entries.len() != fields + 2 { return Err(bad()) }
                 let addr = r.get("flag").and_then(Value::as_str).and_then(|s| ram(s, false)).ok_or_else(bad)?;
                 let bit = r.get("bit").and_then(Value::as_int).filter(|b| (0..8).contains(b)).ok_or_else(bad)?;
                 Some((addr, 1 << bit))
             };
             if sources.iter().any(|s: &Source| s.name == name || s.flag == flag) { return Err(bad()) }
-            sources.push(Source { name: name.into(), word, flag });
+            sources.push(Source { name: name.into(), word, flag, site });
         }
         Ok(Self {
             name: string("name")?.into(), src: string("src")?.into(),
@@ -182,10 +207,19 @@ impl ChargeProfile {
                 return Err(Mismatch("mapped speed writer"));
             }
         }
+        let mut source_clocks = Vec::new();
+        for (source, s) in self.sources.iter().enumerate() {
+            let Some((writer, next_pc)) = s.site else { continue };
+            let len = usize::from(next_pc - writer.addr);
+            if !image.slots.iter().any(|b| b.bank == writer.bank && b.holds(writer.addr, len)) {
+                return Err(Mismatch("mapped source writer"));
+            }
+            source_clocks.push(SourceClock { source, writer, next_pc, observed: None });
+        }
         if cpu.bus.peek_at(self.count_at) != self.cylinders { return Err(Mismatch("cylinder count")) }
         if self.reference(cpu) == 0 { return Err(Mismatch("nonzero reference")) }
         Ok(ChargePlant { profile: Arc::new(self), last: None, publications: 0, rejected: 0,
-            engine: None, rotor: None, feedback: None, speed_update: None })
+            engine: None, rotor: None, feedback: None, speed_update: None, source_clocks })
     }
 }
 
@@ -197,7 +231,7 @@ pub struct SpeedUpdate {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Publication { Speed { writer: Addr, next_pc: u16 }, Fill }
+pub(crate) enum Publication { Speed { writer: Addr, next_pc: u16 }, Source(usize), Fill }
 
 /// Last accepted foreground estimate. Flow is the equivalent steady speed
 /// demand, not the upstream meter or the delayed background flow word.
@@ -214,6 +248,10 @@ pub struct Fill {
     pub speed_states: Option<u64>,
     /// Captured at the same time as speed_states, not the current writer.
     pub speed_writer: Option<Addr>,
+    /// Last matching completion of the selected candidate, not the final
+    /// fill store. Neither time necessarily dates the physical measurement.
+    pub source_states: Option<u64>,
+    pub source_writer: Option<Addr>,
     pub rpm: f64,
     pub grams: f64,
     pub cyl_air_kgh: f64,
@@ -226,6 +264,10 @@ impl Fill {
     pub fn speed_age_at(&self, states: u64) -> Option<u64> {
         states.checked_sub(self.speed_states?)
     }
+
+    pub fn source_age_at(&self, states: u64) -> Option<u64> {
+        states.checked_sub(self.source_states?)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -235,6 +277,7 @@ pub struct ChargePlant {
     rotor: Option<shaft::Rotor>,
     feedback: Option<feedback::Link>,
     speed_update: Option<SpeedUpdate>,
+    source_clocks: Vec<SourceClock>,
     last: Option<Fill>,
     publications: u64,
     rejected: u64,
@@ -254,6 +297,7 @@ impl ChargePlant {
         self.rotor = None;
         self.last = None;
         self.speed_update = None;
+        for clock in &mut self.source_clocks { clock.observed = None; }
         self.publications = 0;
         self.rejected = 0;
     }
@@ -264,6 +308,16 @@ impl ChargePlant {
         if matches(self.profile.writer) { return Some(Publication::Fill) }
         self.profile.speed_sites.iter().find(|(a, _)| matches(*a))
             .map(|&(writer, next_pc)| Publication::Speed { writer, next_pc })
+            .or_else(|| self.source_clocks.iter().position(|s| matches(s.writer)).map(Publication::Source))
+    }
+
+    pub(crate) fn source_written(&mut self, cpu: &Cpu, index: usize) {
+        let clock = &mut self.source_clocks[index];
+        let a = self.profile.sources[clock.source].word;
+        clock.observed = (cpu.pc == clock.next_pc && clock.writer.bank == Some(cpu.fetch_bank())).then(|| {
+            let raw = u16::from_le_bytes([cpu.bus.peek65(0, a), cpu.bus.peek65(0, a + 1)]);
+            (cpu.states, raw)
+        });
     }
 
     pub(crate) fn speed_written(&mut self, cpu: &Cpu, writer: Addr, next_pc: u16) {
@@ -299,6 +353,10 @@ impl ChargePlant {
         };
         let speed_raw = word(p.speed);
         let speed = self.speed_update.filter(|s| s.raw == speed_raw && s.states <= cpu.states);
+        let observed = self.source_clocks.iter().find(|c| c.source == source).and_then(|clock| {
+            let (states, value) = clock.observed?;
+            (value == raw && states <= cpu.states).then_some((states, clock.writer))
+        });
         let rpm = f64::from(speed_raw) / f64::from(p.speed_scale);
         let grams = f64::from(raw) * 453.59237 / f64::from(p.counts_per_lb);
         let q = (u32::from(raw) << 15) / u32::from(reference);
@@ -306,6 +364,7 @@ impl ChargePlant {
             states: cpu.states, raw, reference, load_q15: q.min(65535) as u16, saturated: q > 65535,
             speed_raw, rpm, grams, source,
             speed_states: speed.map(|s| s.states), speed_writer: speed.map(|s| s.writer),
+            source_states: observed.map(|s| s.0), source_writer: observed.map(|s| s.1),
             // One induction per cylinder in two revolutions, g/min to kg/h.
             cyl_air_kgh: grams * rpm * f64::from(p.cylinders) * 0.03,
         });

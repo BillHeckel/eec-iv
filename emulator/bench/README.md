@@ -673,6 +673,28 @@ and request `charge` after each completed store, not at its breakpoint.
   `cyl_air_kgh_inferred` is the equivalent flow at the sampled speed:
   grams × rpm × cylinders × 0.03. A publication is not a combustion event.
 
+#### Date the selected source separately from the fill
+
+Each inline table in `sources` can optionally specify a banked
+`writer` and `next_pc` pair for its candidate word. Supply both or
+neither. Use a unique mapped instruction distinct from the fill,
+speed and other source writers, with a same-bank fall-through one
+to seven bytes later. The selector still chooses by flags, not by
+timestamp or equality with another candidate.
+
+- `fill.source_writer` and `fill.source_states` identify the last
+  observed completion for that source when the fill was published.
+- `fill.source_age_states` is the difference at publication;
+  `fill.source_age_now_states` includes elapsed time since then.
+  A newer candidate does not update the stored sample. Repeated
+  stores of the same value count as distinct completions.
+- All four fields are null if the source has no configured or
+  matching completion. Fall-through and the raw word must agree.
+  This cannot detect another undeclared writer of the same value.
+
+This is passive timing evidence, not a gate, a new air estimate or
+the time of a physical event. A recent fill may reuse an older word.
+
 #### Distinguish speed age from fill age
 
 To observe a separately scheduled speed writer, supply both optional

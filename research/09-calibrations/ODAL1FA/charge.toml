@@ -26,6 +26,7 @@ counts_per_lb = 4194304
 # Ordered selector. The final arm assumes the two stock switches verified in F2..F4.
 sources = [
     { name = "crank", word = "0x075C", flag = "0x0096", bit = 7 },
-    { name = "alternate", word = "0x075A", flag = "0x00AA", bit = 0 },
-    { name = "normal", word = "0x0752" },
+    # O4: only these two candidates have independently checked completions.
+    { name = "alternate", word = "0x075A", flag = "0x00AA", bit = 0, writer = "8:0x397E", next_pc = "8:0x3983" },
+    { name = "normal", word = "0x0752", writer = "0:0x50AB", next_pc = "0:0x50B0" },
 ]

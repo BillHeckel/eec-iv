@@ -330,8 +330,10 @@ impl Cpu {
     // ------------------------------------------------------------- execution
 
     /// Execute one 8065 instruction (a ROMBANK prefix and an ALT modifier count with the
-    /// instruction they modify). Interrupts are never taken (plan phase V1).
-    pub(crate) fn step_8065(&mut self) -> Event {
+    /// instruction they modify). An optional read-only observer sees the
+    /// completed instruction, before a pending interrupt can replace the
+    /// fall-through PC and add the separate entry cost to the clock.
+    pub(crate) fn step_8065(&mut self, completed: Option<&mut dyn FnMut(&Cpu)>) -> Event {
         let fb = self.fetch_bank();
         {
             let x = self.bus.x65.as_deref_mut().expect("8065");
@@ -624,6 +626,9 @@ impl Cpu {
         cost += external_states(&ins, std::mem::take(&mut self.r65.ext_operand), std::mem::take(&mut self.r65.ext_stack));
         if self.clock65(cost) {
             return Event::WatchdogReset;
+        }
+        if event == Event::None {
+            if let Some(observe) = completed { observe(self); }
         }
         let timer_read = std::mem::take(&mut self.bus.x65.as_deref_mut().expect("8065").timer_low_read);
         self.irq_holdoff = self.irq_holdoff.saturating_sub(1).max(holdoff65(&ins, timer_read));

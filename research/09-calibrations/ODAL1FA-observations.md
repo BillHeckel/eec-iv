@@ -368,6 +368,50 @@ used in a sector. Compare the selector and latch, not just the meter.
 **UNKNOWN:** calibrated physical input levels, actual air mass,
 actuator response and whether any of these transients occurs in a car.
 
+## An alternate estimate can span many foreground writes
+
+**FACT (O4).** In fresh O3 sessions, start logging before boot. Compare
+0DFB and bit 2 of 96 at 8:3900, bit 4 of 074B at 8:392D, and bit 0
+of AA at 8:394B. The observed set path at 8:3912 required bit 2
+clear and 0DFB below the byte at 1:2F6B. On the other path, 8:3919
+compares against 1:2F6A. The OR of bits 9B.3, 88.3, 074B.4 and 98.0
+predicted AA.0 in the completed observations. Reaching a comparison
+does not demonstrate both sides of it.
+
+With bit 4 of 88 clear, the actual alternate calculation was:
+
+1. At 8:394B read 0758, produced at 8:3410. Multiply by the reference
+   at 1:2DEA and verify the full product at 8:3953. Thus this word
+   also participates upstream. It is not itself the cylinder fill.
+2. Normalize the product left to put its leading one in bit 31.
+   At 8:3956 retain the high word and multiply by 02F8, produced at
+   8:384A. At 8:395E the right shift count is the normalization count
+   plus 14. Compare the truncated result at 8:397E and the word at
+   075A. All 339 completed calculations matched, including boot.
+3. Watch the two-byte store at 0:50E1, comparing with the prior
+   075A update only when the selector takes that arm. The 1260
+   alternate fills used 207 distinct updates within their respective
+   runs. Source age ranged from 3273 to 638497 states. In 178 cases
+   it exceeded 450000, including 50 whose speed publication age did
+   not. The 180 normal cases used 0752 from 0:50AB, 94 states old.
+   No source time is asserted here for the crank arm.
+
+**FACT (O4 interrupt control).** At fixed P3, step to 32768, then
+break at 8:397E after write 20. The store takes 13 states; in this
+case the same step enters an interrupt, adding 21 more. Break at
+8:3983 after return: 130 further states have elapsed. Because the
+old observer only accepted steps without interrupt entry, it missed
+this store. Checking completion before vector entry dates the word
+correctly. The same case occurred at both loads. The local-image
+test and a generated interrupt test distinguish these boundaries.
+
+**INFERENCE.** The repeated estimate explains why a new publication
+is not necessarily a new calculation. The [source clock](../../emulator/bench/README.md#date-the-selected-source-separately-from-the-fill)
+does not change mass, invalidate a publication or impose an extra
+timeout. **UNKNOWN:** physical roles of the gate inputs and scales
+of the factors, other paths including 88.4 set, saturation behavior
+outside this sample and whether the estimate is appropriate in a car.
+
 ## Check the timing source against applied pin transitions
 
 **FACT (O2).** Cross P2, P3 and P4 at converter channel 1 = 24576 with

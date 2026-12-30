@@ -50,6 +50,11 @@ $all[$ix[$seed-1]].fill as $first |
 [range(64) as $i | ($i+1) as $n | $ix[$i] as $k | $all[$k-1:$k+7] as $r |
  $r[1] as $c | $c.fill as $f | $c.engine as $e | $c.shaft as $s | $r[2] as $pins |
  filter($log[$i];$n) as $a |
+ (if $a.source=="normal" then "0:0x50AB" elif $a.source=="alternate" then "8:0x397E" else null end) as $site |
+ check(($f|has("source_states")) and $f.source_writer==$site and $f.source_age_now_states==$f.source_age_states and
+   (if $site==null then $f.source_states==null and $f.source_age_states==null
+    else $f.source_states+$f.source_age_states==$f.states and $f.source_states<$a.store end);
+    "source timing at \($n)") |
  check($r[0].stop.by=="0:0x50E1" and $r[0].pc=="0:0x50E5" and $c.publications==$n and
        $c.max_age_states==450000 and $c.max_speed_age_states==null and
        $c.feedback_active==($mode=="feedback" and $n>=$seed) and

@@ -687,6 +687,139 @@ fn fresh_fill_after_a_gap_does_not_restart_the_shaft() {
     assert_eq!(plant(&s).publications(), 7);
 }
 
+fn source_site(profile: &str, fields: &str) -> String {
+    profile.replacen("word = \"0x0030\"", &format!("word = \"0x0030\", {fields}"), 1)
+}
+
+#[test]
+fn a_store_immediately_followed_by_interrupt_entry_still_completed() {
+    // Generated program: establish an on-chip stack, enable interrupts,
+    // branch back to the fill writer. Vector 1 points to a local loop.
+    let trial = |raise: bool| {
+        let tail = [0xa1, 0, 2, 0x20, 0xfb, 0x27, 0xf6, 0x14, 0x20, 0x27, 0xfe];
+        let (mut s, base) = with_tail(1000, 2000, 4, 2400, &tail);
+        let profile = source_site(&base, r#"writer="8:0x2000",next_pc="8:0x2004""#);
+        s.execute(Command::ChargePlant { profile: Some(profile) }).unwrap();
+        run(&mut s, 6);
+        let cpu = s.cpu_mut().unwrap();
+        assert_eq!(cpu.pc, 0x2008);
+        assert!(cpu.f.i);
+        if raise {
+            let irq = &mut cpu.bus.x65.as_deref_mut().unwrap().irq;
+            irq.mask |= 1 << 1;
+            irq.raise(1);
+        }
+        run(&mut s, 1);
+        let cpu = s.cpu().unwrap();
+        assert_eq!(cpu.pc, if raise { 0x2014 } else { 0x200b });
+        let p = plant(&s);
+        assert_eq!(p.publications(), 2);
+        assert_eq!(p.rejected(), 0);
+        (p.fill().unwrap(), cpu.states)
+    };
+    let (plain, time) = trial(false);
+    let (interrupted, later) = trial(true);
+    assert_eq!(plain.states, time);
+    assert_eq!(later, time + 21);
+    assert_eq!(interrupted, plain);
+}
+
+#[test]
+fn equal_candidate_stores_refresh_only_future_samples_and_restore_exactly() {
+    // The first publication is before the declared candidate site. The
+    // fixture then reloads the same raw value before every subsequent fill.
+    let (mut s, base) = with_tail(1000, 2000, 4, 2400, &[0xa1, 0xe8, 3, 0x30, 0x27, 0xf7]);
+    let profile = source_site(&base, r#"writer="8:0x200B", next_pc="8:0x200F""#);
+    s.execute(Command::ChargePlant { profile: Some(profile) }).unwrap();
+    run(&mut s, 3);
+    let first = plant(&s).fill().unwrap();
+    assert_eq!((first.raw, first.source_states, first.source_writer), (1000, None, None));
+    run(&mut s, 1);
+    let stamp = s.cpu().unwrap().states;
+    assert_eq!(plant(&s).fill(), Some(first));
+    s.execute(Command::Snapshot { name: "stamp".into() }).unwrap();
+    run(&mut s, 2);
+    let second = plant(&s).fill().unwrap();
+    assert_eq!(second.source_states, Some(stamp));
+    assert_eq!(second.source_writer.unwrap().to_string(), "8:0x200B");
+    assert_eq!(second.source_age_at(stamp-1), None);
+    run(&mut s, 1);
+    let newer = s.cpu().unwrap().states;
+    assert_eq!(plant(&s).fill(), Some(second));
+    let result = s.execute(Command::Charge).unwrap();
+    let fill = result.get("fill").unwrap();
+    assert_eq!(fill.get("source_age_states").unwrap().as_i64(), Some((second.states-stamp) as i64));
+    assert_eq!(fill.get("source_age_now_states").unwrap().as_i64(), Some((newer-stamp) as i64));
+    run(&mut s, 2);
+    assert_eq!(plant(&s).fill().unwrap().source_states, Some(newer));
+    s.execute(Command::Restore { name: "stamp".into() }).unwrap();
+    run(&mut s, 2);
+    assert_eq!(plant(&s).fill(), Some(second));
+    s.execute(Command::Reset).unwrap();
+    run(&mut s, 3);
+    assert_eq!(plant(&s).fill().unwrap().source_states, None);
+}
+
+#[test]
+fn source_time_follows_flags_even_when_two_sources_have_equal_values() {
+    for speed in [2000, 2001] {
+        let (mut s, base) = generated(2000, 2000, 4, speed);
+        let profile = source_site(&base, r#"flag="0x0036",bit=0,writer="8:0x2000",next_pc="8:0x2004"},
+            {name="fallback",word="0x0030""#);
+        s.execute(Command::ChargePlant { profile: Some(profile) }).unwrap();
+        run(&mut s, 1);
+        let stamp = s.cpu().unwrap().states;
+        run(&mut s, 2);
+        let p = plant(&s);
+        let f = p.fill().unwrap();
+        assert_eq!(f.raw, 2000);
+        assert_eq!(p.source(), Some(if speed==2001 { "direct" } else { "fallback" }));
+        assert_eq!(f.source_states, (speed==2001).then_some(stamp));
+        assert_eq!(f.source_writer.is_some(), speed==2001);
+        assert_eq!(f.speed_states, None);
+    }
+}
+
+#[test]
+fn unconfirmed_source_is_not_dated_or_used_as_an_air_override() {
+    for end in ["8:0x2003", "8:0x2004"] {
+        let (mut s, base) = with_tail(1000, 2000, 4, 2400, &[0xa1, 0xd0, 7, 0x30, 0x27, 0xf7]);
+        let profile = source_site(&base, &format!(r#"writer="8:0x2000",next_pc="{end}""#));
+        s.execute(Command::ChargePlant { profile: Some(profile) }).unwrap();
+        run(&mut s, 3);
+        assert_eq!(plant(&s).fill().unwrap().source_states.is_some(), end=="8:0x2004");
+        run(&mut s, 3);
+        let f = plant(&s).fill().unwrap();
+        assert_eq!((f.raw, f.source_states, f.source_writer), (2000, None, None));
+        assert_eq!(plant(&s).rejected(), 0);
+    }
+}
+
+#[test]
+fn reject_invalid_source_sites_without_replacing_the_old_plant() {
+    let (mut s, base) = fixture(1000, 2000);
+    let timed = format!("{base}\nspeed_writer=\"8:0x2004\"\nspeed_next_pc=\"8:0x2008\"");
+    s.execute(Command::ChargePlant { profile: Some(timed.clone()) }).unwrap();
+    run(&mut s, 3);
+    let before = s.execute(Command::Charge).unwrap();
+    for fields in [
+        r#"writer="8:0x2000""#, r#"next_pc="8:0x2004""#,
+        r#"writer="0x2000",next_pc="0x2004""#,
+        r#"writer="8:0x2000",next_pc="9:0x2004""#,
+        r#"writer="8:0x2000",next_pc="8:0x2008""#,
+        r#"writer="8:0x2000",next_pc="8:0x2004",extra=1"#,
+        r#"writer="8:0x2008",next_pc="8:0x200B""#,
+        r#"writer="8:0x2004",next_pc="8:0x2008""#,
+        r#"writer="2:0x2000",next_pc="2:0x2004""#,
+        r#"writer="8:0x2000",next_pc="8:0x2004",flag="0x0036",bit=0},
+           {name="other",word="0x0030",writer="8:0x2000",next_pc="8:0x2004""#,
+    ] {
+        let profile = source_site(&timed, fields);
+        assert!(s.execute(Command::ChargePlant { profile: Some(profile) }).is_err(), "{fields}");
+        assert_eq!(s.execute(Command::Charge).unwrap(), before);
+    }
+}
+
 #[test]
 fn speed_update_does_not_refresh_an_older_fill() {
     // Initial speed comes from a different site. Subsequent speed writes

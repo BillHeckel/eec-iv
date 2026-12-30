@@ -529,24 +529,26 @@ impl Runtime {
                 power::slot(&mut st.cpu, &mut st.plant, &mut st.power, Some(&mut sampler), |cpu| {
                     cursor.observe(cpu);
                     hook.exec(cpu);
-                    let writer = st.charge.as_ref().and_then(|p| p.writer_at(cpu));
-                    let event = cpu.step();
-                    if let Some(p) = st.charge.as_mut() {
-                        use crate::charge::Publication;
-                        match (event, writer) {
-                            (Event::None, Some(Publication::Fill)) => {
-                                p.published(cpu);
-                                p.drive_feedback(cpu);
+                    let Some(p) = st.charge.as_mut() else { return cpu.step() };
+                    use crate::charge::Publication;
+                    let mut published = false;
+                    let event = match p.writer_at(cpu) {
+                        Some(site) if cpu.bus.x65.is_some() => cpu.step_8065(Some(&mut |at| {
+                            match site {
+                                Publication::Fill => {
+                                    p.published(at);
+                                    published = true;
+                                }
+                                Publication::Speed { writer, next_pc } => p.speed_written(at, writer, next_pc),
+                                Publication::Source(index) => p.source_written(at, index),
                             }
-                            (Event::None, Some(Publication::Speed { writer, next_pc })) => {
-                                p.speed_written(cpu, writer, next_pc);
-                                if p.feedback_due(cpu.states) { p.drive_feedback(cpu); }
-                            }
-                            (Event::WatchdogReset, _) => p.restart(),
-                            _ if p.feedback_due(cpu.states) => p.drive_feedback(cpu),
-                            _ => {}
-                        }
-                    }
+                        })),
+                        _ => cpu.step(),
+                    };
+                    // Pin changes still occur at the normal slot boundary,
+                    // never midway through an instruction or vector entry.
+                    if event == Event::WatchdogReset { p.restart(); }
+                    else if published || p.feedback_due(cpu.states) { p.drive_feedback(cpu); }
                     event
                 })
             };

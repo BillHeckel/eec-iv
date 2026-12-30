@@ -1,4 +1,4 @@
-//! Local-image regressions for S6, FB6 and O1 through O3. No ROM in
+//! Local-image regressions for S6, FB6 and O1 through O4. No ROM in
 //! the test or executable. The recipe contains only bench requests.
 use eec_bench::{handle_line, parse_command, replay};
 use eec_emu::session::{BankLayout, Command, Session};
@@ -288,6 +288,47 @@ fn converter_step_reaches_the_filter_but_selection_and_latching_are_separate() {
 }
 
 #[test]
+#[ignore = "set ODAL1FA_ROM to the local, original compact R6 image"]
+fn source_clock_precedes_interrupt_entry_and_resume() {
+    let (mut s, plan) = begin(false, 1200);
+    request(&mut s, &plan["observe"][1]);
+    for n in 1..=20 {
+        let event = request(&mut s, &plan["sample"][0]);
+        assert_eq!(event["stop"]["by"], "0:0x50E1");
+        if n == 8 {
+            let step = request(&mut s, &json!({"cmd":"set_ext","channel":1,"counts":32768}));
+            assert_eq!(step["applied"], true);
+        }
+    }
+    let hit = |s: &mut Session, addr| {
+        request(s, &json!({"cmd":"break","addr":addr}));
+        let event = request(s, &plan["sample"][0]);
+        assert_eq!(event["pc"], addr);
+        word(s, "states")
+    };
+    let start = hit(&mut s, "8:0x397E");
+    assert_eq!(word(&mut s, "R34"), 6059);
+    let step = request(&mut s, &json!({"cmd":"step"}));
+    assert_eq!(step["pc"], "8:0x2135");
+    let entry = word(&mut s, "states");
+    assert_eq!(entry - start, 34);
+    assert_eq!(word(&mut s, "word[0x075A]"), 6059);
+    let resume = hit(&mut s, "8:0x3983");
+    assert_eq!(resume - entry, 130);
+    let event = request(&mut s, &plan["sample"][0]);
+    assert_eq!(event["stop"]["by"], "0:0x50E1");
+    let c = request(&mut s, &json!({"cmd":"charge"}));
+    assert_eq!(c["publications"], 21);
+    let f = &c["fill"];
+    assert_eq!(f["source"], "alternate");
+    assert_eq!(f["raw"], 6059);
+    assert_eq!(f["source_writer"], "8:0x397E");
+    assert_eq!(f["source_states"], entry - 21);
+    assert_eq!(f["source_states"], start + 13);
+    assert_eq!(f["source_age_states"], 32352);
+}
+
+#[test]
 fn recipe_parses_and_refuses_an_unrelated_image() {
     let plan: Value = serde_json::from_str(&DATA.read("experiment.json")).unwrap();
     for group in ["stimulus", "observe", "sample"] {
@@ -373,6 +414,33 @@ fn compare_open_and_feedback_at_the_same_foreground_writes() {
             };
             assert_eq!(f["source"], source);
             assert_eq!(read(&mut s, expr), raw as f64);
+            if source == "crank" {
+                for key in [
+                    "source_writer",
+                    "source_states",
+                    "source_age_states",
+                    "source_age_now_states",
+                ] {
+                    assert!(f.get(key).unwrap().is_null());
+                }
+            } else {
+                let (site, addr) = if source == "normal" {
+                    ("0:0x50AB", "0x0752")
+                } else {
+                    ("8:0x397E", "0x075A")
+                };
+                let writers = request(&mut s, &json!({"cmd":"last_writer","addr":addr,"len":2}));
+                let writes = writers["writes"].as_array().unwrap();
+                assert_eq!(writes.len(), 2);
+                assert!(writes.iter().all(|w| w["pc"] == site));
+                assert_eq!(f["source_writer"], site);
+                let age = f["source_age_states"].as_u64().unwrap();
+                assert_eq!(f["source_age_now_states"], age);
+                assert_eq!(age + f["source_states"].as_u64().unwrap(), f["states"]);
+                if source == "normal" {
+                    assert_eq!(age, 94);
+                }
+            }
             assert_eq!(f["reference"], 7646);
             assert_eq!(f["load_q15"], (raw * 32768 / 7646).min(65535));
             let kg = raw as f64 * 0.45359237 / 4194304.0;
