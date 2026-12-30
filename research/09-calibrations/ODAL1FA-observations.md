@@ -586,6 +586,35 @@ the 450000-state example fill budget. A fresh speed publication may
 describe a much older interval. **UNKNOWN:** physical edge assignment,
 interrupt latency on hardware and behavior at full 24-bit wrap.
 
+### Reconstruct both simulated timing inputs from sector angle
+
+**FACT (O10).** Retain the applied pin transition totals and recent
+events from `inputs` after each foreground write, and read completed
+sectors every eight writes. The first 12 controls are the O3 feedback
+cases. Also repeat feedback through expiry at 240 and 300 with both
+loads, 320, 360, 400, 450, 480, 600 and 1200 with 400 N m, and 180
+with 200 N m. Keep the latter 12 at 24576. Observe two further
+400000-instruction budgets for each expiry case.
+
+Account for time already spent on the generators at handoff.
+The square wave changes every half sector. The initial sync fall
+is due at seven seed periods; then the low width is one sector
+and the high width seven. Resolve a partial angular distance by
+interpolating **squared** speed between the two endpoints. Divide
+the angle by mean speed to obtain time. Sum unrounded times from
+handoff, then round up once to the first whole model state.
+
+The predictions agreed with all 2066 applied transitions: 172
+pre-handoff crank transitions, 1675 shaft-driven crank transitions
+and 219 sync transitions. No extra transitions occurred after any
+of the 12 terminal cutoffs. At 320 the 421875-state seed period
+requires rounding the crank half-period, not the sync low width.
+
+**INFERENCE.** The feedback waveform follows projected angular
+travel rather than resetting phase at handoff. **UNKNOWN:** physical
+tooth positions, controller wiring and absolute phase. This is a
+consistency check of a simulated stimulus, not a waveform capture.
+
 ## Speed loss is not a fill or a shaft update
 
 **FACT (O1, original R6, 9 million model states/s).** Keep the P2 pair

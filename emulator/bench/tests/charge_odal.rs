@@ -1,4 +1,4 @@
-//! Local-image regressions for S6, FB6 and O1 through O9. No ROM in
+//! Local-image regressions for S6, FB6 and O1 through O10. No ROM in
 //! the test or executable. The recipe contains only bench requests.
 use eec_bench::{handle_line, parse_command, replay};
 use eec_emu::session::{BankLayout, Command, Session};
@@ -249,6 +249,85 @@ fn slow_feedback_expires_before_the_controller_clears_speed() {
             &projection,
             frozen.get_or_insert_with(|| projection.clone())
         );
+    }
+}
+
+#[test]
+#[ignore = "set ODAL1FA_ROM to the local, original compact R6 image"]
+fn applied_crank_and_sync_match_integrated_sector_angle() {
+    use std::f64::consts::PI;
+    for (rpm, samples) in [(320, 12), (1200, 20), (3000, 20)] {
+        let (mut s, plan) = begin(true, rpm);
+        let seed = word(&mut s, "states");
+        request(&mut s, &plan["observe"][1]);
+        let mut seen = [Vec::new(), Vec::new()];
+        for _ in 0..samples {
+            let hit = request(&mut s, &plan["sample"][0]);
+            assert_eq!(hit["stop"]["by"], "0:0x50E1");
+            let inputs = request(&mut s, &json!({"cmd":"inputs"}));
+            for activity in inputs["hsi_activity"].as_array().unwrap() {
+                let pin = activity["pin"].as_u64().unwrap();
+                assert!(pin == 0 || pin == 6);
+                let edges = &mut seen[usize::from(pin == 6)];
+                let count = activity["total"].as_u64().unwrap() as usize;
+                let recent = activity["recent"].as_array().unwrap();
+                let missing = count - edges.len();
+                assert!(missing <= recent.len());
+                for edge in &recent[recent.len() - missing..] {
+                    edges.push((
+                        edge["states"].as_u64().unwrap(),
+                        edge["high"].as_bool().unwrap(),
+                    ));
+                }
+            }
+        }
+        let charge = request(&mut s, &json!({"cmd":"charge"}));
+        let origin = charge["shaft"]["origin_states"].as_u64().unwrap();
+        let h = request(&mut s, &json!({"cmd":"charge_sectors"}));
+        assert_eq!(h["omitted"], 0);
+        let rows = h["sectors"].as_array().unwrap();
+        let pulse = 135_000_000 / rpm;
+        let half = pulse.div_ceil(2);
+        assert!(origin - seed < pulse * 7);
+        // Reconstruct velocity as a function of angular distance. Do not
+        // use CPU speed RAM, rounded sector durations or the edge scheduler.
+        let omega = |x: &Value| x.as_f64().unwrap() * PI / 30.0;
+        let mut seconds = vec![0.0];
+        for sector in rows {
+            let dt = PI / (omega(&sector["start_rpm"]) + omega(&sector["end_rpm"]));
+            seconds.push(seconds.last().unwrap() + dt);
+        }
+        let end = rows.last().unwrap()["end_states"].as_u64().unwrap();
+        for (index, actual) in seen.iter().enumerate() {
+            let mut expected = Vec::new();
+            let period = (2 * half) as f64;
+            let elapsed = (origin - seed) as f64;
+            for n in 1_u64.. {
+                let position = if index == 0 {
+                    ((n * half) as f64 - elapsed) / period
+                } else {
+                    ((7 * pulse) as f64 - elapsed) / period
+                        + (((n - 1) / 2) * 8 + (n - 1) % 2) as f64
+                };
+                if position >= rows.len() as f64 {
+                    break;
+                }
+                let state = if position <= 0.0 {
+                    seed + n * half
+                } else {
+                    let i = position.floor() as usize;
+                    let u = position - i as f64;
+                    let a = omega(&rows[i]["start_rpm"]);
+                    let b = omega(&rows[i]["end_rpm"]);
+                    let at = ((1.0 - u) * a * a + u * b * b).sqrt();
+                    origin + ((seconds[i] + PI * u / (a + at)) * 9_000_000.0).ceil() as u64
+                };
+                expected.push((state, n % 2 == 0));
+            }
+            assert!(!expected.is_empty());
+            let complete: Vec<_> = actual.iter().copied().filter(|e| e.0 <= end).collect();
+            assert_eq!(complete, expected, "{rpm} pin index {index}");
+        }
     }
 }
 
