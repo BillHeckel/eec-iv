@@ -676,12 +676,105 @@ fn speed_update_does_not_refresh_an_older_fill() {
     let status = s.execute(Command::Charge).unwrap();
     let f = status.get("fill").unwrap();
     assert_eq!(f.get("speed_age_states").unwrap().as_i64(), Some((second.states - update.states) as i64));
+    assert_eq!(f.get("speed_age_now_states").unwrap().as_i64(), Some((s.cpu().unwrap().states - update.states) as i64));
     assert_eq!(f.get("age_states").unwrap().as_i64(), Some((s.cpu().unwrap().states - second.states) as i64));
     assert_eq!(status.get("speed_update").unwrap().get("age_states").unwrap().as_i64(), Some(0));
     s.execute(Command::Restore { name: "two".into() }).unwrap();
     assert_eq!(plant(&s).speed_update(), Some(update));
     s.execute(Command::Reset).unwrap();
     assert_eq!(plant(&s).speed_update(), None);
+}
+
+#[test]
+fn optional_speed_age_rejects_bad_inputs_without_replacing_the_cell() {
+    let mut s = shaft(1000, true, 200);
+    run(&mut s, 3);
+    let before = s.execute(Command::Charge).unwrap();
+    let attach = |v: &str| Command::ChargeEngine {
+        engine: ENGINE.into(), cell: format!("max_speed_age_ms = {v}\n{}", V8.loaded_cell()),
+    };
+    // A policy needing a writer cannot be silently installed without one.
+    assert!(s.execute(attach("50")).is_err());
+    assert_eq!(s.execute(Command::Charge).unwrap(), before);
+    let (s, text) = generated(1000, 1200, 8, 2400);
+    let site = "\nspeed_writer=\"8:0x2004\"\nspeed_next_pc=\"8:0x2008\"\n";
+    let mut s = model((s, text + site), V8.loaded_cell());
+    run(&mut s, 3);
+    let before = s.execute(Command::Charge).unwrap();
+    for value in ["0", "-1", "10001", "false", "\"50\"", "0.0009"] {
+        assert!(s.execute(attach(value)).is_err());
+    }
+    assert_eq!(s.execute(Command::Charge).unwrap(), before);
+    assert_eq!(plant(&s).max_speed_age_states(), None);
+}
+
+#[test]
+fn unobserved_speed_waits_for_a_paired_fill_before_feedback_handoff() {
+    use eec_emu::charge::CycleStatus;
+    // Only the loop writer is declared. Its first completion alone does
+    // not establish the age of the earlier matching positive speed.
+    let (s, text) = with_tail(1000, 1200, 8, 2400, &[0xa1, 0x60, 9, 0x36, 0x27, 0xf7]);
+    let site = "\nspeed_writer=\"8:0x200B\"\nspeed_next_pc=\"8:0x200F\"\n";
+    let cell = format!("max_speed_age_ms = 1\n{}", V8.loaded_cell());
+    let mut s = model((s, text + site), cell);
+    seed(&mut s, 0, 6);
+    s.execute(Command::ChargeFeedback { crank: 0, sync: 6 }).unwrap();
+    run(&mut s, 3);
+    let first = plant(&s).fill().unwrap();
+    assert_eq!((first.speed_raw, first.speed_states), (2400, None));
+    assert_eq!(plant(&s).cycle_at(first.states), CycleStatus::SpeedUnobserved);
+    assert_eq!(plant(&s).shaft(), None);
+    assert!(!plant(&s).feedback_active());
+    s.execute(Command::Snapshot { name: "pending".into() }).unwrap();
+    run(&mut s, 1);
+    let speed = plant(&s).speed_update().unwrap();
+    assert_eq!(speed.raw, first.speed_raw);
+    assert_eq!(plant(&s).cycle_at(speed.states), CycleStatus::SpeedUnobserved);
+    assert_eq!(plant(&s).shaft(), None);
+    run(&mut s, 2);
+    let second = plant(&s).fill().unwrap();
+    assert_eq!(second.speed_states, Some(speed.states));
+    assert_eq!(plant(&s).shaft().unwrap().origin_states, second.states);
+    assert!(plant(&s).feedback_active());
+    let armed = s.execute(Command::Charge).unwrap();
+    s.execute(Command::Restore { name: "pending".into() }).unwrap();
+    assert!(!plant(&s).feedback_active());
+    assert_eq!(plant(&s).shaft(), None);
+    run(&mut s, 3);
+    assert_eq!(s.execute(Command::Charge).unwrap(), armed);
+}
+
+#[test]
+fn speed_age_bounds_the_point_but_not_an_already_moving_shaft() {
+    use eec_emu::charge::{CycleStatus, ShaftStatus};
+    let make = |guard: &str| {
+        let (s, text) = generated(1000, 1200, 8, 2400);
+        let site = "\nspeed_writer=\"8:0x2004\"\nspeed_next_pc=\"8:0x2008\"\n";
+        model((s, text + site), format!("{guard}\n{}", V8.loaded_cell()))
+    };
+    let mut s = make("max_speed_age_ms = 1");
+    let mut passive = make("");
+    run(&mut s, 3);
+    let f = plant(&s).fill().unwrap();
+    let last = f.speed_states.unwrap() + 6250;
+    assert_eq!(plant(&s).max_speed_age_states(), Some(6250));
+    assert!(matches!(plant(&s).cycle_at(last), CycleStatus::Point(_)));
+    assert_eq!(plant(&s).cycle_at(last + 1), CycleStatus::SpeedStale);
+    assert_eq!(plant(&s).cycle_at(f.states + 312501), CycleStatus::Stale);
+    // Many new fills use the unchanged speed; only the first speed
+    // instruction ran. The two independent shafts must remain identical.
+    run(&mut s, 20000);
+    run(&mut passive, 20003);
+    let now = s.cpu().unwrap().states;
+    let recent = plant(&s).fill().unwrap();
+    assert!(recent.states > last);
+    assert_eq!(recent.speed_states, f.speed_states);
+    assert_eq!(plant(&s).cycle_at(now), CycleStatus::SpeedStale);
+    assert!(matches!(plant(&passive).cycle_at(now), CycleStatus::Point(_)));
+    assert_eq!(plant(&s).shaft(), plant(&passive).shaft());
+    assert_eq!(plant(&s).shaft().unwrap().status, ShaftStatus::Running);
+    assert!(plant(&s).shaft().unwrap().completed > 0);
+    assert_eq!(plant(&s).rejected(), 0);
 }
 
 #[test]

@@ -15,6 +15,7 @@ pub(super) struct Cell {
     manifold_pa: f64,
     exhaust_pa: f64,
     pub(super) max_age: u64,
+    pub(super) max_speed_age: Option<u64>,
     pub(super) drive: Option<super::shaft::Drive>,
 }
 
@@ -31,6 +32,8 @@ pub enum CycleStatus {
     Detached,
     Waiting,
     Stale,
+    SpeedUnobserved,
+    SpeedStale,
     Stopped,
     Invalid,
     Point(ChargeCycle),
@@ -73,13 +76,34 @@ impl Cell {
         };
         let manifold_pa = number("manifold_pa", 1.0, 2e6)?;
         let exhaust_pa = number("exhaust_pa", 1.0, 2e6)?;
-        let max_age = (number("max_age_ms", 0.001, 10000.0)? * profile.clock as f64 / 1000.0).floor() as u64;
+        let age_limit = |key| {
+            let states = (number(key, 0.001, 10000.0)? * profile.clock as f64 / 1000.0).floor() as u64;
+            if states == 0 { Err(field(key)) } else { Ok(states) }
+        };
+        let max_age = age_limit("max_age_ms")?;
+        let max_speed_age = if t.get("max_speed_age_ms").is_some() {
+            if profile.speed_sites.is_empty() { return Err(field("max_speed_age_ms requires a speed writer")) }
+            Some(age_limit("max_speed_age_ms")?)
+        } else { None };
         let drive = t.get("shaft").map(|v| super::shaft::Drive::parse(v, def.firing_order.clone())).transpose()?;
-        if t.entries.len() != 13 + usize::from(drive.is_some()) || max_age == 0 { return Err(field("cell fields or age")) }
+        if t.entries.len() != 13 + usize::from(drive.is_some()) + usize::from(max_speed_age.is_some()) {
+            return Err(field("cell fields or age"));
+        }
         Ok(Self {
             id: def.id.clone(), src: src.into(), pre: EnginePre::new(&CycleEngine::from_def(&def), 0.5),
-            conditions, manifold_pa, exhaust_pa, max_age, drive,
+            conditions, manifold_pa, exhaust_pa, max_age, max_speed_age, drive,
         })
+    }
+
+    /// Only a conditional point and the initial rotor speed depend on
+    /// the controller estimate. Once moving, the shaft integrates work.
+    pub(super) fn speed_issue(&self, f: Fill, now: u64) -> Option<CycleStatus> {
+        let limit = self.max_speed_age?;
+        match f.speed_age_at(now) {
+            None => Some(CycleStatus::SpeedUnobserved),
+            Some(age) if age > limit => Some(CycleStatus::SpeedStale),
+            Some(_) => None,
+        }
     }
 
     pub(super) fn evaluate(&self, f: Fill, rpm: f64) -> CycleStatus {
@@ -112,6 +136,9 @@ impl ChargePlant {
         let Some(f) = self.last else { return CycleStatus::Waiting };
         if !states.checked_sub(f.states).is_some_and(|age| age <= cell.max_age) {
             return CycleStatus::Stale;
+        }
+        if f.rpm > 0.0 {
+            if let Some(issue) = cell.speed_issue(f, states) { return issue }
         }
         cell.evaluate(f, f.rpm)
     }

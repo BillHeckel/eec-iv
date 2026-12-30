@@ -220,6 +220,14 @@ pub struct Fill {
     source: usize,
 }
 
+impl Fill {
+    /// Age of the speed observation paired with this fill, not the newest
+    /// independent writer. Pass self.states for the publication-time age.
+    pub fn speed_age_at(&self, states: u64) -> Option<u64> {
+        states.checked_sub(self.speed_states?)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ChargePlant {
     profile: Arc<ChargeProfile>,
@@ -237,6 +245,7 @@ impl ChargePlant {
     pub fn fill(&self) -> Option<Fill> { self.last }
     pub fn speed_update(&self) -> Option<SpeedUpdate> { self.speed_update }
     pub fn max_age_states(&self) -> Option<u64> { self.engine.as_ref().map(|c| c.max_age) }
+    pub fn max_speed_age_states(&self) -> Option<u64> { self.engine.as_ref()?.max_speed_age }
     pub fn source(&self) -> Option<&str> { self.last.map(|f| self.profile.sources[f.source].name.as_str()) }
     pub fn publications(&self) -> u64 { self.publications }
     pub fn rejected(&self) -> u64 { self.rejected }

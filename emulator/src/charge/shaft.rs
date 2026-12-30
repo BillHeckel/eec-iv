@@ -189,7 +189,9 @@ impl ChargePlant {
         let Some(cell) = &self.engine else { return };
         let Some(d) = &cell.drive else { return };
         match (self.rotor.as_mut(), self.last.filter(|f| f.rpm > 0.0)) {
-            (None, Some(f)) => self.rotor = Some(Rotor::new(cell, d, f)),
+            (None, Some(f)) if cell.speed_issue(f, f.states).is_none() => {
+                self.rotor = Some(Rotor::new(cell, d, f));
+            }
             (Some(r), None) if r.reading.status == ShaftStatus::Running => r.reading.status = ShaftStatus::LostSignal,
             _ => {}
         }

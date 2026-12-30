@@ -697,6 +697,10 @@ See the [separate speed calculation and clear](../../research/09-calibrations/CR
   publication, not to the query. `fill.speed_writer` identifies the
   instruction at that sample. All three are null without a matching
   observation. A later speed write does not revise the stored fill.
+- `fill.speed_age_now_states` is the age of **that same observation** at
+  the query, or null if unknown. It includes the elapsed fill age. A new
+  speed completion can reset `speed_update.age_states` to zero without
+  resetting either age associated with the earlier fill.
 - `fill.age_states` measures time since publication at the query.
   Only this age is compared with the cell's `max_age_states` (null
   without a cell). Divide state counts by the load's states per second.
@@ -739,6 +743,29 @@ and `invalid` return a null point. A fresh zero mass at nonzero speed
 instead returns a misfire with no fuel heat. Replacing the charge profile
 removes the optional engine. This does not bind the normal ledger `plant`.
 
+#### Optional speed age limit
+
+The default is to report the speed timestamps without applying a limit.
+To require a recent speed observation for a positive-speed point and
+initial shaft handoff, add a top-level `max_speed_age_ms` to the cell
+before any `[shaft]` section. It requires a declared speed writer.
+Like `max_age_ms`, it accepts 0.001 through 10000 ms, rounded down to
+whole states (minimum one). The reply's `max_speed_age_states` is null
+when omitted. This is a measurement policy, not a sensor timeout in ROM.
+
+For a fresh fill with nonzero speed, the conditional point requires
+`fill.speed_age_now_states` at most the configured limit. An unknown
+age yields `speed_unobserved`, an older speed yields `speed_stale`, and
+both return a null point. A stale fill still reports `stale` first.
+A fresh zero speed still reports `stopped`. No fill is discarded, and
+the reader never substitutes the latest speed for the paired speed.
+
+The same check at publication gates the **first** shaft speed only.
+While waiting, feedback leaves both seed generators running. An existing
+shaft integrates work at its own speed, still latches new accepted
+masses, and keeps the original loss, stall and fill-expiry rules.
+See the [slow input experiment](../../research/09-calibrations/CRAJ0/charge.md#separate-speed-quality-check).
+
 #### Optional loaded shaft
 
 For an open-loop, even-fire experiment, send this request **instead** of
@@ -754,7 +781,7 @@ jq -nc --rawfile engine definitions/engines/ford-modular-5.4-sohc-3v.toml \
 The optional `[shaft]` section requires `src`, combined inertia
 `inertia_kg_m2`, constant resisting torque `load_nm` and a projection
 boundary `max_rpm`. Both inputs and resulting motion are simulated. The first
-positive-speed publication after attachment seeds the shaft. After that,
+eligible positive-speed publication after attachment seeds the shaft. After that,
 `fill.rpm` remains the controller estimate, while `shaft.rpm` follows
 mechanical work. No speed or phase is fed back unless explicitly armed.
 

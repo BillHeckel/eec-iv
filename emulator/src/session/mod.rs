@@ -1297,6 +1297,8 @@ impl Session {
                 CycleStatus::Detached | CycleStatus::Waiting => ("waiting", Value::Null),
                 CycleStatus::Stopped => ("stopped", Value::Null),
                 CycleStatus::Stale => ("stale", Value::Null),
+                CycleStatus::SpeedUnobserved => ("speed_unobserved", Value::Null),
+                CycleStatus::SpeedStale => ("speed_stale", Value::Null),
                 CycleStatus::Invalid => ("invalid", Value::Null),
                 CycleStatus::Point(c) => ("conditional", map([
                     ("air_kg", Value::Num(c.input.m_air)), ("rpm", Value::Num(c.input.rpm)),
@@ -1318,7 +1320,8 @@ impl Session {
             ("age_states", now.checked_sub(f.states).map_or(Value::Null, Value::from)),
             ("speed_states", f.speed_states.map_or(Value::Null, Value::from)),
             ("speed_writer", f.speed_writer.map_or(Value::Null, |a| a.to_string().into())),
-            ("speed_age_states", f.speed_states.and_then(|s| f.states.checked_sub(s)).map_or(Value::Null, Value::from)),
+            ("speed_age_states", f.speed_age_at(f.states).map_or(Value::Null, Value::from)),
+            ("speed_age_now_states", f.speed_age_at(now).map_or(Value::Null, Value::from)),
             ("load_q15", f.load_q15.into()), ("saturated", f.saturated.into()),
             ("speed_raw", f.speed_raw.into()), ("rpm", Value::Num(f.rpm)),
             ("grams_inferred", Value::Num(f.grams)), ("cyl_air_kgh_inferred", Value::Num(f.cyl_air_kgh)),
@@ -1334,6 +1337,7 @@ impl Session {
             ("feedback_active", p.feedback_active().into()),
             ("speed_update", speed_update),
             ("max_age_states", p.max_age_states().map_or(Value::Null, Value::from)),
+            ("max_speed_age_states", p.max_speed_age_states().map_or(Value::Null, Value::from)),
             ("publications", p.publications().into()), ("rejected", p.rejected().into()), ("fill", fill),
         ])
     }

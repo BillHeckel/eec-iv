@@ -24,11 +24,18 @@ $all[$idx[$seed-1]].fill as $first |
 [range(64) as $i | $idx[$i] as $k | ($i+1) as $n | $all[$k] as $c |
  $c.fill as $f | $c.shaft as $s | $c.engine as $e |
  $all[$k-1:$k+11] as $r |
+ check(($c|has("max_speed_age_states")) and $c.max_speed_age_states==null and
+       ($f|has("speed_age_now_states")) and
+       (if $f.speed_states==null then $f.speed_age_now_states==null and $f.speed_age_states==null
+        else $f.speed_age_now_states==$f.speed_age_states+$f.age_states and
+             $f.speed_age_now_states+$f.speed_states==$f.states+$f.age_states end);
+       "paired speed or default policy at \($n)") |
  if $n>$end then
    $all[$idx[$end-1]] as $last |
    check($r[0].stop==null and $r[0].instructions==400000 and $c.publications==$end
          and $c.feedback_active and $c.max_age_states==350000 and $f.age_states>$c.max_age_states
-         and ($f|del(.age_states))==($last.fill|del(.age_states)) and
+         and ($f|del(.age_states,.speed_age_now_states))==($last.fill|del(.age_states,.speed_age_now_states)) and
+         $f.age_states>$all[$idx[$i-1]].fill.age_states and
          $s.status=="stale" and $s==$all[$idx[$end]].shaft and
          $s.stale_after_states==($last.fill.states+$c.max_age_states) and
          $e.status=="stale" and $e.point==null and $s.rpm>0

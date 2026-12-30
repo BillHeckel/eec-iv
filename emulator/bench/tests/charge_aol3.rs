@@ -176,6 +176,15 @@ fn live_sample_is_neither_meter_nor_background_copy() {
 }
 
 fn begin(feedback: bool, load_nm: u32, rpm: u64) -> (Session, Value) {
+    begin_with_speed_policy(feedback, load_nm, rpm, None)
+}
+
+fn begin_with_speed_policy(
+    feedback: bool,
+    load_nm: u32,
+    rpm: u64,
+    max_speed_age_ms: Option<u32>,
+) -> (Session, Value) {
     let mut plan: Value =
         serde_json::from_str(&std::fs::read_to_string(data().join("experiment.json")).unwrap())
             .unwrap();
@@ -195,6 +204,9 @@ fn begin(feedback: bool, load_nm: u32, rpm: u64) -> (Session, Value) {
     .unwrap();
     let mut cell = std::fs::read_to_string(data().join("cell.toml")).unwrap();
     cell.push('\n');
+    if let Some(ms) = max_speed_age_ms {
+        cell.push_str(&format!("max_speed_age_ms = {ms}\n"));
+    }
     let shaft = std::fs::read_to_string(data().join("shaft.toml")).unwrap();
     assert_eq!(shaft.matches("load_nm = 200").count(), 1);
     cell.push_str(&shaft.replacen("load_nm = 200", &format!("load_nm = {load_nm}"), 1));
@@ -271,6 +283,7 @@ fn reference_plant(feedback: bool) -> Vec<Value> {
             assert!(writes.iter().all(|w| w["pc"] == "8:0x4006"));
             assert_eq!(c["speed_update"]["states"], f["speed_states"]);
             assert_eq!(c["speed_update"]["writer"], "8:0x4006");
+            assert_eq!(f["speed_age_now_states"], f["speed_age_states"]);
             assert_eq!(f["speed_writer"], "8:0x4006");
             let kg = raw as f64 * 0.45359237 / 4194304.0;
             assert!((c["engine"]["point"]["air_kg"].as_f64().unwrap() - kg).abs() < 1e-14);
@@ -370,6 +383,10 @@ fn a_late_speed_clear_is_not_another_fill_or_a_mechanical_stall() {
         assert_eq!(update["raw"], raw);
         assert_eq!(update["age_states"], 0);
         let now = update["states"].as_u64().unwrap();
+        assert_eq!(
+            c["fill"]["speed_age_now_states"],
+            now - last["fill"]["speed_states"].as_u64().unwrap()
+        );
         assert!(now > previous);
         previous = now;
         for key in [
@@ -403,6 +420,64 @@ fn a_late_speed_clear_is_not_another_fill_or_a_mechanical_stall() {
             assert_eq!(c["shaft"], frozen);
         }
     }
+}
+
+#[test]
+fn slow_seed_waits_for_a_recent_speed_without_extending_the_fill_limit() {
+    let (mut s, _) = begin_with_speed_policy(true, 200, 240, Some(50));
+    let (mut fixed, _) = begin(false, 200, 240);
+    for n in 1..=3 {
+        let c = sample(&mut s, n);
+        let control = sample(&mut fixed, n);
+        assert_eq!(c["fill"], control["fill"]);
+        assert_eq!(c["speed_update"], control["speed_update"]);
+        assert_eq!(c["max_age_states"], 350000);
+        assert_eq!(c["max_speed_age_states"], 350000);
+        assert!(control["max_speed_age_states"].is_null());
+        assert_eq!(c["feedback_active"], n == 3);
+        let inputs = ask(&mut s, json!({"cmd":"inputs"}));
+        assert_eq!(inputs["owned_hsi"], 65);
+        let waves = inputs["waves"].as_array().unwrap();
+        if n < 3 {
+            assert_eq!(waves.len(), 2);
+            assert!(waves.iter().all(|w| w["source"] == "seed"));
+            assert_eq!(c["shaft"]["status"], "waiting");
+            assert!(c["engine"]["point"].is_null());
+        }
+        match n {
+            1 => {
+                assert!(c["fill"]["speed_age_now_states"].is_null());
+                assert_eq!(c["engine"]["status"], "stopped");
+            }
+            2 => {
+                assert_eq!(c["fill"]["speed_age_now_states"], 385267);
+                assert_eq!(c["engine"]["status"], "speed_stale");
+                assert_eq!(control["engine"]["status"], "conditional");
+                assert_eq!(control["shaft"]["status"], "running");
+            }
+            _ => {
+                assert!(waves.is_empty());
+                assert_eq!(c["fill"]["speed_age_now_states"], 326806);
+                assert_eq!(c["engine"]["status"], "conditional");
+                assert_eq!(c["shaft"]["status"], "running");
+                assert_eq!(c["shaft"]["origin_states"], c["fill"]["states"]);
+                assert_eq!(control["shaft"]["status"], "stale");
+            }
+        }
+    }
+    let r = ask(&mut s, json!({"cmd":"run","instructions":400000}));
+    assert!(r["stop"].is_null());
+    let c = ask(&mut s, json!({"cmd":"charge"}));
+    assert_eq!(c["publications"], 3);
+    assert_eq!(c["shaft"]["status"], "stale");
+    assert_eq!(c["shaft"]["stale_after_states"], 3436522 + 350000);
+    assert_eq!(c["engine"]["status"], "stale");
+    assert_eq!(c["fill"]["speed_age_states"], 326806);
+    assert!(c["speed_update"]["states"].as_u64() > c["fill"]["states"].as_u64());
+    assert_eq!(
+        c["fill"]["speed_age_now_states"],
+        c["fill"]["age_states"].as_u64().unwrap() + 326806
+    );
 }
 
 #[test]

@@ -311,3 +311,36 @@ actual starting behavior. Do not extend the freshness policy based on
 the nominal period alone: publication jitter straddled it at 300.
 The [regression](../../../emulator/bench/tests/charge_aol3.rs) checks
 both outcomes without changing the limit or feeding back a stale point.
+
+## Separate speed quality check
+
+**C4, diagnostic experiment.** Run each C3 case twice. Keep the default
+cell for the control. For the comparison insert `max_speed_age_ms = 50`
+before `[shaft]`, leaving `max_age_ms` unchanged. Compare the speed
+instruction at 8:4006 with each new 0:4031 publication and the later
+query time. The additional bound is an optional observation rule, not
+a measured physical limit. The [stock test](../../../emulator/bench/tests/charge_aol3.rs)
+checks the 240 setting against an independent fixed generator.
+
+**FACT (C4, simulator).** At 240 the first rotating fill had a
+385267-state-old speed. The next one had the same 959 counts but a
+different writer time, only 326806 states old. The comparison started
+the shaft on fill 3 rather than 2. At 200 it waited until fill 5 rather
+than 2. Both cases still expired in feedback mode. The extra stops were
+produced with the seed generators still active, not by sustained motion.
+The other eight settings kept the same origin in both modes.
+
+With the optional check, 182 of 240 attempts reached new fills:
+22 stopped, 141 conditional and 19 with a speed too old for a point.
+All 120 fixed-input publications matched the controls in time, raw
+selection and speed. The 58 missed watches did not create new fills.
+The controller's later independent speed writes did not refresh the
+earlier observation. For example, after fill 3 at 240 with feedback,
+the first missed watch saw a fill age of 3425723 states, a paired
+speed age of 3752529 and a latest speed age of 3275028.
+
+**Limit.** The controller speed initializes the shaft but does not
+drive it once moving. An old speed can suppress a conditional point
+without stopping the separate integration of mechanical work. A fresh
+speed cannot remove a fill timeout. See the
+[policy and reply fields](../../../emulator/bench/README.md#optional-speed-age-limit).
