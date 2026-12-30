@@ -663,6 +663,34 @@ and request `charge` after each completed store, not at its breakpoint.
   `cyl_air_kgh_inferred` is the equivalent flow at the sampled speed:
   grams × rpm × cylinders × 0.03. A publication is not a combustion event.
 
+### charge_engine
+
+After `charge_plant`, optionally supply an `engine/1` file and an independent
+test cell. Both are inline TOML strings up to 16 KiB each, included in the
+command log. Insert the following request in the same input stream before
+running the image:
+
+```sh
+jq -nc --rawfile engine definitions/engines/ford-modular-5.4-sohc-3v.toml \
+  --rawfile cell ../research/09-calibrations/ODAL1FA/cell.toml \
+  '{cmd:"charge_engine",engine:$engine,cell:$cell}'
+```
+
+The engine must agree with the profile's cylinder and valve counts and
+swept volume within 0.05 L of nominal. The [example cell](../../research/09-calibrations/ODAL1FA/cell.toml)
+shows every required field. Temperatures are absolute, residual fraction
+is by mass, pressure is absolute, spark is positive before TDC, stoich is
+air/fuel mass ratio and LHV is per kg of fuel. Only accepted strategy
+publications supply mass and speed. Neither can be overridden in the cell.
+
+`charge` now includes `engine.status`. A `conditional` point reports one
+closed cycle at the sampled speed and the mean brake torque if all cylinders
+repeated it. No crank is advanced, and a second read does not add work.
+`waiting`, `stopped`, `stale` (age exceeds the cell limit or time regressed)
+and `invalid` return a null point. A fresh zero mass at nonzero speed
+instead returns a misfire with no fuel heat. Replacing the charge profile
+removes the optional engine. This does not bind the normal ledger `plant`.
+
 ### engine
 
 Changes the simulated engine's controls and reports its state. It needs the engine plant. Every

@@ -28,6 +28,34 @@ The conversion assumes Q22 lb, not a measured mass. The pressure,
 physical valve timing, torque and actual sequence of cylinder firings
 do not follow from this test. These are air-model checks only.
 
+## Charge-driven cycle experiment
+
+**FACT (C6, simulation only).** Repeat V6 with the
+[cycle request](../../emulator/bench/README.md#charge_engine) after each
+air attachment. The four independent loads reproduced all 64 accepted
+publications at the same states, sources, raw words, speeds and normalized
+ratios. Sixteen had zero speed and generated no cycle. For the other 48
+the fresh mass supplied to the existing closed-cycle solver agreed with
+`raw × 0.45359237 / 4194304` kg, not the reference at 1:2DEA. This is
+an implementation check of the [inferred scale](8065-charge-scale.md#mass-scale-and-its-limits),
+not independent physical validation.
+
+**INFERENCE (C6).** The requested head and displacement select the
+[5.4 L engine definition](../../emulator/definitions/engines/ford-modular-5.4-sohc-3v.toml).
+Its [family specifications](https://help.summitracing.com/knowledgebase/article/SR-05467/en-us)
+give bore, stroke, rod, compression and mechanical order. They do not
+identify an image or prove the injector channel order. The simulation
+uses a 0.5 degree integration step and [prescribed cell conditions](ODAL1FA/cell.toml).
+Gross work covers IVC to EVO. The reported all-cylinder mean torque
+subtracts pumping and [example friction](https://x-engineer.org/mechanical-efficiency-friction-mean-effective-pressure-fmep/).
+The pressures set pumping loss only, not mass. Cam angles, burn parameters
+and friction are placeholders, not fitted to the result.
+
+**UNKNOWN.** No measured cylinder pressure, crank phase, actuator fuel,
+spark, cam phasing or torque here. Input sweeps are diagnostic comparisons,
+not necessarily mutually consistent steady operating points. The 50 ms
+age cutoff is an experiment policy, not a decoded firmware timeout.
+
 ## Reproducing the input conditions
 
 **FACT (P0 to P7).** Use a fresh load for each condition. P0 and P1

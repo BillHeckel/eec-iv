@@ -9,6 +9,9 @@ use crate::toml::{parse_toml, Value};
 use std::fmt;
 use std::sync::Arc;
 
+mod cell;
+pub use cell::{ChargeCycle, CycleStatus};
+
 pub const MAX_PROFILE_BYTES: usize = 16384;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,7 +149,7 @@ impl ChargeProfile {
         }
         if cpu.bus.peek_at(self.count_at) != self.cylinders { return Err(Mismatch("cylinder count")) }
         if self.reference(cpu) == 0 { return Err(Mismatch("nonzero reference")) }
-        Ok(ChargePlant { profile: Arc::new(self), last: None, publications: 0, rejected: 0 })
+        Ok(ChargePlant { profile: Arc::new(self), last: None, publications: 0, rejected: 0, engine: None })
     }
 }
 
@@ -169,6 +172,7 @@ pub struct Fill {
 #[derive(Clone, Debug)]
 pub struct ChargePlant {
     profile: Arc<ChargeProfile>,
+    engine: Option<Arc<cell::Cell>>,
     last: Option<Fill>,
     publications: u64,
     rejected: u64,

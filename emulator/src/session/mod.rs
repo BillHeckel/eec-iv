@@ -730,6 +730,12 @@ impl Session {
                 self.st_mut().charge = model;
                 Ok(self.charge_status())
             }
+            Command::ChargeEngine { engine, cell } => {
+                check(self.st().edits.is_empty(), || "charge_engine: load the image without session edits".into())?;
+                self.st_mut().charge.as_mut().ok_or("charge_engine: attach charge_plant first")?
+                    .set_engine(&engine, &cell).map_err(|e| e.to_string())?;
+                Ok(self.charge_status())
+            }
             Command::Charge => Ok(self.charge_status()),
             Command::Engine(s) => self.engine_cmd(s),
             Command::Read { addr, len } => self.read(addr, len).map_err(String::from),
@@ -1250,8 +1256,24 @@ impl Session {
     }
 
     fn charge_status(&self) -> Value {
+        use crate::charge::CycleStatus;
         let Some(p) = &self.st().charge else { return map([("attached", false.into())]) };
         let profile = p.profile();
+        let engine = p.engine_info().map_or(Value::Null, |(id, src)| {
+            let (status, point) = match p.cycle_at(self.st().cpu.states) {
+                CycleStatus::Detached | CycleStatus::Waiting => ("waiting", Value::Null),
+                CycleStatus::Stopped => ("stopped", Value::Null),
+                CycleStatus::Stale => ("stale", Value::Null),
+                CycleStatus::Invalid => ("invalid", Value::Null),
+                CycleStatus::Point(c) => ("conditional", map([
+                    ("air_kg", Value::Num(c.input.m_air)), ("rpm", Value::Num(c.input.rpm)),
+                    ("work_j", Value::Num(c.output.work_j)), ("peak_pa", Value::Num(c.output.pmax_pa)),
+                    ("fuel_heat_j", Value::Num(c.output.q_fuel_j)), ("wall_heat_j", Value::Num(c.output.q_wall_j)),
+                    ("misfire", c.output.misfire.into()), ("brake_nm", Value::Num(c.brake_nm)),
+                ])),
+            };
+            map([("id", id.into()), ("scenario", src.into()), ("status", status.into()), ("point", point)])
+        });
         let fill = p.fill().map_or(Value::Null, |f| map([
             ("states", f.states.into()), ("raw", f.raw.into()), ("reference", f.reference.into()),
             ("load_q15", f.load_q15.into()), ("saturated", f.saturated.into()),
@@ -1263,6 +1285,7 @@ impl Session {
             ("attached", true.into()), ("name", profile.name.clone().into()), ("src", profile.src.clone().into()),
             ("litres", Value::Num(profile.litres)), ("cylinders", profile.cylinders.into()),
             ("valves_per_cylinder", profile.valves_per_cylinder.into()),
+            ("engine", engine),
             ("publications", p.publications().into()), ("rejected", p.rejected().into()), ("fill", fill),
         ])
     }

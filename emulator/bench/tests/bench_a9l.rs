@@ -205,6 +205,7 @@ fn every_command_round_trips_through_json() {
             C::Plant(_) => "plant",
             C::PlantFiles { .. } => "plant_files",
             C::ChargePlant { .. } => "charge_plant",
+            C::ChargeEngine { .. } => "charge_engine",
             C::Charge => "charge",
             C::Engine(_) => "engine",
             C::Read { .. } => "read",
@@ -355,6 +356,7 @@ fn every_command_round_trips_through_json() {
         json!({"cmd":"plant_files"}),
         json!({"cmd":"charge_plant","profile":"name = \"fixture\""}),
         json!({"cmd":"charge_plant"}),
+        json!({"cmd":"charge_engine","engine":"schema = \"engine/1\"","cell":"lambda = 1"}),
         json!({"cmd":"charge"}),
         json!({"cmd":"set_pip_rpm","rpm":812.5}),
         json!({"cmd":"set_pip_rpm","rpm":812.5,"pips_per_rev":3}),
@@ -528,7 +530,7 @@ fn every_command_round_trips_through_json() {
         // Canonical: writing it again gives the same JSON.
         assert_eq!(command_json(&c2), back);
     }
-    assert_eq!(seen.len(), 130, "a sample for every command variant: {seen:?}");
+    assert_eq!(seen.len(), 131, "a sample for every command variant: {seen:?}");
     // Every command in the table has a sample, and the samples use every field it lists.
     for spec in COMMANDS.iter().filter(|c| c.name != "help") {
         for f in spec.fields {

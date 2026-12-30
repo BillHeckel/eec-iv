@@ -1,4 +1,6 @@
 # Four-stroke cylinder-air profile, not a full strategy ledger.
+# Optional physical family: ford-modular-5.4-sohc-3v, not determined by the ROM.
+# https://help.summitracing.com/knowledgebase/article/SR-05467/en-us
 name = "ODAL1FA 5.4 L V8 3V"
 src = "FACT R6, I6, A6, V6, N3/N4 in ../8065-charge-scale.md and ../ODAL1FA-observations.md. Geometry specified, count checked. INFERENCE clock, speed, Q22 lb, crank role; UNKNOWN physical phasing."
 strategy = "v4-1e7b3d42a6a8867e"

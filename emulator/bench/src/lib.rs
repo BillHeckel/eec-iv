@@ -290,7 +290,15 @@ pub const COMMANDS: &[CommandSpec] = &[
         about: "Attach an image-bound cylinder air model, or detach with no profile.",
         fields: &[f("profile", "string", Optional, "external TOML text (up to 16 KiB); logged for replay")],
     },
-    CommandSpec { name: "charge", about: "Read the last completed cylinder fill estimate and source.", fields: &[] },
+    CommandSpec {
+        name: "charge_engine",
+        about: "Project a conditional cycle from the attached charge model. No actuator or pin feedback.",
+        fields: &[
+            f("engine", "string", Required, "engine/1 TOML text, at most 16 KiB"),
+            f("cell", "string", Required, "test-cell TOML text, at most 16 KiB"),
+        ],
+    },
+    CommandSpec { name: "charge", about: "Read the last completed cylinder fill estimate, source and optional cycle.", fields: &[] },
     CommandSpec {
         name: "plant_files",
         about: "The engine and vehicle files the engine plant runs the strategy on, by id (definitions/engines/, definitions/vehicles/); a field left out is the ledger's link. A running engine plant is rebuilt on them. Replies with the files in use and those on offer.",
@@ -1108,6 +1116,12 @@ fn boolean(v: &Json) -> Result<bool, String> {
     v.as_bool().ok_or_else(|| format!("must be true or false, not {v}"))
 }
 
+fn charge_text(v: &Json) -> Result<String, String> {
+    let s = string(v)?;
+    if s.len() > eec_emu::charge::MAX_PROFILE_BYTES { return Err("at most 16 KiB".into()) }
+    Ok(s)
+}
+
 fn string(v: &Json) -> Result<String, String> {
     v.as_str().map(str::to_string).ok_or_else(|| format!("must be a string, not {v}"))
 }
@@ -1410,11 +1424,8 @@ pub fn parse_command(request: &Json, base: &Path) -> Result<Command, String> {
         "inputs" => Command::Inputs,
         "outputs" => Command::Outputs { last: a.opt("last", usizev)? },
         "plant" => Command::Plant(a.req("plant", plant)?),
-        "charge_plant" => Command::ChargePlant { profile: a.opt("profile", |v| {
-            let s = string(v)?;
-            if s.len() > eec_emu::charge::MAX_PROFILE_BYTES { return Err("at most 16 KiB".into()) }
-            Ok(s)
-        })? },
+        "charge_plant" => Command::ChargePlant { profile: a.opt("profile", charge_text)? },
+        "charge_engine" => Command::ChargeEngine { engine: a.req("engine", charge_text)?, cell: a.req("cell", charge_text)? },
         "charge" => Command::Charge,
         "plant_files" => {
             let id = |v: &Json| v.as_str().filter(|s| !s.is_empty() && s.len() <= 64).map(str::to_string).ok_or_else(|| "a file id (1 to 64 characters)".to_string());

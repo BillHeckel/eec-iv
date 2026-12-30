@@ -265,6 +265,8 @@ pub enum Command {
     PlantFiles { engine: Option<String>, vehicle: Option<String> },
     /// A bounded external TOML profile, kept in the log for reproducible replay.
     ChargePlant { profile: Option<String> },
+    /// Optional engine/1 geometry and independent test-cell boundary conditions.
+    ChargeEngine { engine: String, cell: String },
     Charge,
     /// Change engine controls (and report the engine's state). Needs the engine plant.
     Engine(EngineSettings),
@@ -753,6 +755,10 @@ impl Command {
                     put("profile", text.clone().into());
                 }
             }
+            Command::ChargeEngine { engine, cell } => {
+                put("engine", engine.clone().into());
+                put("cell", cell.clone().into());
+            }
             Command::Charge => {}
             Command::PlantFiles { engine, vehicle } => {
                 if let Some(e) = engine {
@@ -1229,6 +1235,7 @@ impl Command {
             | Command::Plant(_)
             | Command::PlantFiles { .. }
             | Command::ChargePlant { .. }
+            | Command::ChargeEngine { .. }
             | Command::WriteRam { .. }
             | Command::PokeCal { .. }
             | Command::SetCal { .. }
@@ -1316,6 +1323,7 @@ impl Command {
             Command::Plant(_) => "plant",
             Command::PlantFiles { .. } => "plant_files",
             Command::ChargePlant { .. } => "charge_plant",
+            Command::ChargeEngine { .. } => "charge_engine",
             Command::Charge => "charge",
             Command::Engine(_) => "engine",
             Command::Read { .. } => "read",
