@@ -70,6 +70,83 @@ use charge_data::Scenario;
 const V8: Scenario = Scenario(concat!(env!("CARGO_MANIFEST_DIR"), "/../research/09-calibrations/ODAL1FA"));
 const V6: Scenario = Scenario(concat!(env!("CARGO_MANIFEST_DIR"), "/../research/09-calibrations/BWAK3N2"));
 const V6_ENGINE: &str = include_str!("../definitions/engines/ford-duratec-3.5-24v-v6.toml");
+const FOUR_VALVE: Scenario = Scenario(concat!(env!("CARGO_MANIFEST_DIR"), "/../research/09-calibrations/CRAJ0"));
+const FOUR_VALVE_ENGINE: &str = include_str!("../definitions/engines/ford-modular-4.6-dohc-4v.toml");
+
+fn four_valve(raw: u16, reference: u16, tail: &[u8]) -> Session {
+    let (mut s, text) = with_tail(raw, reference, 8, 3000, tail);
+    // Keep the generator's clock, count units, selector and speed scale.
+    let profile = text.replacen("litres = 1.6", "litres = 4.6", 1)
+        .replacen("valves_per_cylinder = 2", "valves_per_cylinder = 4", 1);
+    s.execute(Command::ChargePlant { profile: Some(profile) }).unwrap();
+    s.execute(Command::ChargeEngine {
+        engine: FOUR_VALVE_ENGINE.into(), cell: FOUR_VALVE.loaded_cell(),
+    }).unwrap();
+    s
+}
+
+#[test]
+fn four_valve_cycle_uses_the_fixture_scale_and_not_nominal_displacement() {
+    use eec_emu::charge::CycleStatus;
+    use std::f64::consts::PI;
+    let evaluate = |raw, reference| {
+        let mut s = four_valve(raw, reference, &[0x27, 0xfb]);
+        run(&mut s, 3);
+        let p = plant(&s);
+        let CycleStatus::Point(c) = p.cycle_at(s.cpu().unwrap().states) else { panic!("no cycle") };
+        let kg = f64::from(raw) * 0.45359237 / 1_000_000.0;
+        assert_eq!(c.input.rpm, 1500.0);
+        assert!((c.input.m_air - kg).abs() < 1e-15);
+        assert!((c.output.q_fuel_j - kg * 43_000_000.0 * 0.97 / 14.7).abs() < 1e-9);
+        let swept = PI * 0.0902208_f64.powi(2) * 0.0899922 / 4.0;
+        let speed = 1500.0 * PI * 0.0899922 / 60.0;
+        let friction = 30_000.0 + 0.006 * c.output.pmax_pa + 5000.0 * speed + 85.0 * speed * speed;
+        let net = c.output.work_j - swept * (33_000.0 + friction);
+        assert!((net - c.brake_nm * PI / 2.0).abs() < 1e-9);
+        c
+    };
+    let high = evaluate(950, 1500);
+    assert_eq!(high, evaluate(950, 300)); // ratio saturates without clipping mass
+    let low = evaluate(500, 1500);
+    assert!(high.brake_nm > low.brake_nm && high.output.work_j > low.output.work_j);
+}
+
+#[test]
+fn four_valve_shaft_tracks_mass_across_a_complete_mechanical_cycle() {
+    use eec_emu::charge::ShaftStatus;
+    // Change the generator's own input to 950 before the next store.
+    let mut s = four_valve(500, 1500, &[0xa1, 0xb6, 0x03, 0x30, 0x27, 0xf7]);
+    run(&mut s, 6);
+    let start = plant(&s).shaft().unwrap();
+    assert_eq!((start.latched_raw, plant(&s).fill().unwrap().raw), (500, 950));
+    assert_eq!(start.completed, 0);
+    let mut order = Vec::new();
+    let initial = 0.5 * (1500.0 * std::f64::consts::PI / 30.0).powi(2);
+    for _ in 0..120 {
+        seconds(&mut s, 0.001);
+        let r = plant(&s).shaft().unwrap();
+        assert_eq!(r.status, ShaftStatus::Running);
+        assert_eq!(r.completed, (r.angle_deg / 90.0).floor() as u64);
+        assert!((r.kinetic_j - initial - r.brake_j + r.load_j).abs() < 1e-8);
+        assert!((r.load_j - 200.0 * r.angle_deg.to_radians()).abs() < 1e-9);
+        if r.completed > order.len() as u64 {
+            order.push(r.last_cylinder.unwrap());
+            assert_eq!(r.completed, order.len() as u64);
+            let counts = 500 + 950 * (r.completed - 1);
+            assert!((r.air_kg - counts as f64 * 0.45359237 / 1_000_000.0).abs() < 1e-15);
+            assert_eq!(r.latched_raw, 950);
+            if order.len() == 8 { break }
+        }
+    }
+    assert_eq!(order, [1, 3, 7, 2, 6, 5, 4, 8]);
+    let before = s.execute(Command::Charge).unwrap();
+    // A valid engine with the right swept volume but the wrong heads
+    // must not replace a moving one.
+    let engine = FOUR_VALVE_ENGINE.replacen("valves_per_cyl = { v = 4", "valves_per_cyl = { v = 2", 1);
+    let error = s.execute(Command::ChargeEngine { engine, cell: FOUR_VALVE.cell() }).unwrap_err();
+    assert!(error.contains("engine geometry"), "{error}");
+    assert_eq!(s.execute(Command::Charge).unwrap(), before);
+}
 
 fn six_cylinder(raw: u16, reference: u16, tail: &[u8]) -> Session {
     // Retain this generated program's own clock, mass and speed scales.

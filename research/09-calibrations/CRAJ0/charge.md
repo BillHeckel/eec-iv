@@ -155,3 +155,58 @@ An [owner report](https://eectuning.org/forums/viewtopic.php?t=6439)
 associates AOL3 with a 1998 Cobra. This is not proof of the installed
 engine, cylinder heads, wiring, sensor calibration or physical timing.
 The cylinder count itself is checked at 1:39FA.
+
+## Four-valve reference cycle and shaft
+
+**Documentation (G1).** The [4.6 L DOHC definition](../../../emulator/definitions/engines/ford-modular-4.6-dohc-4v.toml)
+uses [Ford family dimensions](https://performanceparts.ford.com/download/pdfs/EngineDimensions.pdf)
+and the DOHC column of the [1998 Mustang specifications](https://poisnus.com/files/mustanginfo/mustang_info1.html).
+The calculated swept volume is 4602.55 cm³. The reference has 9.85:1
+compression and four valves per cylinder. Its mechanical firing order
+also agrees with the [four-valve family reference](https://help.summitracing.com/knowledgebase/article/SR-05463/en-us).
+Inspecting the eight positions beginning at 1:299F on the R1 image gave
+the same order. That comparison does not prove the role of that region,
+pin mapping, which cylinder fired first, or the vehicle's installation.
+Do not substitute the SOHC two-valve definition.
+
+**Experiment (C1).** Attach [charge.toml](charge.toml), the engine
+definition and [cell.toml](cell.toml) with [shaft.toml](shaft.toml)
+appended. Use the [bench commands](experiment.json) on an unedited R1
+load. After reset run 200000 instructions, start the F2 diagnostic
+waveforms with external converter channel 1 at 24576. For the feedback
+comparison only, arm HSI0 and HSI6 before the first publication.
+Watch 0:4031 through its completed store, and step channel 1 to 32768
+immediately after the eighth stop. Compare at equal publication numbers,
+not equal times or crank angles. The initial budget sets the stimulus
+origin, not the observation point.
+
+**FACT (C1, simulator).** The first fill preceded speed. The second
+carried 4798 speed counts and seeded the shaft at 1199.5 rpm. At stop 9,
+fixed timing selected 2793 with meter integral 6073; feedback selected
+2864 with integral 6484. Both shafts still held 1979. Stop 10 showed
+the new latches, but all seven completed fixed sectors and all eight
+completed feedback sectors had consumed the old mass. At stop 11 the
+fixed run still used the normal word and the feedback run had moved
+to the alternate. By stop 16 the counts at 011C were 4798 and 4416
+respectively, with 13 and 14 completed sectors.
+
+The stock test replays both 16-stop prefixes from reset and compares
+the complete charge and input replies. The [generated test](../../../emulator/tests/charge_plant.rs)
+uses different scales, a different clock and no stock image. It checks
+that a saturated ratio does not change mass or work, one sector spans
+90 degrees, completed-sector air is accumulated once, and the change in
+kinetic energy equals brake work minus load work. Run from `emulator/`:
+
+```sh
+cargo test --locked -p eec-emu --test charge_plant four_valve
+cargo test --locked -p eec-bench --test charge_aol3
+```
+
+**INFERENCE and UNKNOWN.** The closed-cycle point uses current selected
+mass and controller speed. The moving shaft uses the last mass available
+at a sector boundary and the rotor's own speed. The 200 Nm brake, combined
+inertia, warm cell conditions, fixed valve timing, heat loss, burn and
+friction assumptions are comparison inputs, not observations of this
+engine. The cell's 50 ms age limit is an experiment policy. Feedback
+replaces only simulated timing edges. It does not establish combustion,
+physical airflow, actuator commands, successful starting or road torque.

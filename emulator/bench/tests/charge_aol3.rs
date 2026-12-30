@@ -1,5 +1,5 @@
 //! R1 only. Fetch the profile at run time; no research data in the binary.
-use eec_bench::handle_line;
+use eec_bench::{handle_line, replay};
 use eec_emu::charge::ChargeProfile;
 use eec_emu::session::{Command, Session};
 use serde_json::{json, Value};
@@ -173,4 +173,143 @@ fn live_sample_is_neither_meter_nor_background_copy() {
             assert_eq!(f["load_q15"], 23200);
         }
     }
+}
+
+fn reference_plant(feedback: bool) -> Vec<Value> {
+    let mut plan: Value =
+        serde_json::from_str(&std::fs::read_to_string(data().join("experiment.json")).unwrap())
+            .unwrap();
+    assert!(plan["load"].get("path").is_none());
+    plan["load"]["path"] = json!(data().join("roms/AOL3.BIN"));
+    let mut s = Session::new();
+    s.use_no_ledgers();
+    let loaded = ask(&mut s, plan["load"].clone());
+    assert_eq!(loaded["identity"]["calibration"], "7755a0f9c36527cb");
+    assert_eq!(loaded["edits"], 0);
+    assert_eq!(loaded["states_per_second"], 7_000_000);
+    ask(&mut s, json!({"cmd":"charge_plant","profile":profile()}));
+    let engine = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../definitions/engines/ford-modular-4.6-dohc-4v.toml"),
+    )
+    .unwrap();
+    let mut cell = std::fs::read_to_string(data().join("cell.toml")).unwrap();
+    cell.push('\n');
+    cell.push_str(&std::fs::read_to_string(data().join("shaft.toml")).unwrap());
+    ask(
+        &mut s,
+        json!({"cmd":"charge_engine","engine":engine,"cell":cell}),
+    );
+    for q in plan["stimulus"].as_array().unwrap() {
+        ask(&mut s, q.clone());
+    }
+    if feedback {
+        ask(&mut s, plan["feedback"].clone());
+    }
+    ask(&mut s, plan["observe"].clone());
+    let mut points = Vec::new();
+    assert_eq!(plan["after"], 8);
+    assert_eq!(plan["samples"], 64);
+    // Only the first 16 of the 64 observations are needed for the two
+    // selection changes and handoff. Replay this prefix from reset.
+    for n in 1..=16 {
+        let rows: Vec<_> = plan["sample"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|q| ask(&mut s, q.clone()))
+            .collect();
+        let [stop, c, crank, alt, a, b, d, live, _saved, meter, speed, writers] = rows.as_slice()
+        else {
+            panic!("sample shape")
+        };
+        assert_eq!(stop["stop"]["by"], "0:0x4031");
+        assert_eq!(stop["pc"], "0:0x4034");
+        assert_eq!(c["publications"], n);
+        assert_eq!(c["rejected"], 0);
+        assert_eq!(c["feedback_active"], feedback && n >= 2);
+        let value = |r: &Value| r["value"].as_f64().unwrap() as u64;
+        let (arm, raw) = if value(crank) & 128 != 0 {
+            ("crank", value(a))
+        } else if value(alt) & 1 != 0 {
+            ("alternate", value(b))
+        } else {
+            ("normal", value(d))
+        };
+        let f = &c["fill"];
+        assert_eq!(f["source"], arm);
+        assert_eq!(f["raw"], raw);
+        assert_eq!(value(live), raw);
+        assert_eq!(f["speed_raw"], value(speed));
+        assert_eq!(f["age_states"], 0);
+        assert_eq!(f["load_q15"], (raw * 32768 / 6514).min(65535));
+        let shaft = &c["shaft"];
+        if n == 1 {
+            assert_eq!(c["engine"]["status"], "stopped");
+            assert_eq!(shaft["status"], "waiting");
+            assert!(f["speed_states"].is_null());
+        } else {
+            assert_eq!(c["engine"]["status"], "conditional");
+            assert_eq!(shaft["status"], "running");
+            let writes = writers["writes"].as_array().unwrap();
+            assert_eq!(writes.len(), 2);
+            assert!(writes.iter().all(|w| w["pc"] == "8:0x4006"));
+            assert_eq!(c["speed_update"]["states"], f["speed_states"]);
+            let kg = raw as f64 * 0.45359237 / 4194304.0;
+            assert!((c["engine"]["point"]["air_kg"].as_f64().unwrap() - kg).abs() < 1e-14);
+            let x = |k: &str| shaft[k].as_f64().unwrap();
+            let start = 0.5 * (1199.5 * std::f64::consts::PI / 30.0).powi(2);
+            assert!((x("kinetic_j") - start - x("brake_j") + x("load_j")).abs() < 1e-8);
+            assert!((x("load_j") - 200.0 * x("angle_deg").to_radians()).abs() < 1e-9);
+            assert_eq!(shaft["completed"], (x("angle_deg") / 90.0).floor() as u64);
+        }
+        if n == 8 {
+            let step = ask(&mut s, plan["step"].clone());
+            assert_eq!(step["applied"], true);
+            assert_eq!(step["seen"], 32768);
+        }
+        if n == 9 {
+            assert_eq!(arm, "normal");
+            assert_eq!(raw, if feedback { 2864 } else { 2793 });
+            assert_eq!(value(meter), if feedback { 6484 } else { 6073 });
+            assert_eq!(shaft["latched_raw"], 1979);
+        }
+        if n == 10 {
+            assert_eq!(shaft["latched_raw"], if feedback { 2864 } else { 2793 });
+            let count = if feedback { 8 } else { 7 };
+            assert_eq!(shaft["completed"], count);
+            let air = f64::from(count * 1979) * 0.45359237 / 4194304.0;
+            assert!((shaft["air_kg"].as_f64().unwrap() - air).abs() < 1e-14);
+        }
+        points.push(c.clone());
+    }
+    let log = ask(&mut s, json!({"cmd":"log"}));
+    assert_eq!(log["truncated"], false);
+    let mut fresh = Session::new();
+    let result = replay(
+        &mut fresh,
+        log.to_string().as_bytes(),
+        std::io::sink(),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(result.errors, 0);
+    for cmd in ["charge", "inputs"] {
+        let q = json!({"cmd":cmd});
+        assert_eq!(ask(&mut fresh, q.clone()), ask(&mut s, q));
+    }
+    points
+}
+
+#[test]
+fn meter_step_changes_live_mass_before_the_next_shaft_latch() {
+    let fixed = reference_plant(false);
+    let coupled = reference_plant(true);
+    assert_eq!(fixed[1]["shaft"], coupled[1]["shaft"]);
+    assert_eq!(fixed[10]["fill"]["source"], "normal");
+    assert_eq!(coupled[10]["fill"]["source"], "alternate");
+    assert_eq!(fixed[15]["fill"]["speed_raw"], 4798);
+    assert_eq!(coupled[15]["fill"]["speed_raw"], 4416);
+    assert_eq!(fixed[15]["shaft"]["completed"], 13);
+    assert_eq!(coupled[15]["shaft"]["completed"], 14);
 }
