@@ -511,6 +511,29 @@ fn zero_is_data_and_saturation_only_limits_the_ratio() {
 }
 
 #[test]
+fn last_source_can_be_guarded_and_a_miss_expires_the_previous_fill() {
+    // The fixture clears R36 bit 0, then repeats the very same store.
+    // Equality with R30 must not let the second write through.
+    let (mut s, profile) = with_tail(1234, 2000, 6, 2001, &[0xa1, 0xd0, 0x07, 0x36, 0x27, 0xf7]);
+    let guarded = profile.replace("word = \"0x0030\"", "word = \"0x0030\", flag = \"0x0036\", bit = 0");
+    for bad in [
+        guarded.replace(", bit = 0", ""),
+        guarded.replace(", flag = \"0x0036\"", ""),
+        guarded.replace("bit = 0", "bit = 8"),
+        guarded.replace("0x0036\", bit", "0x2000\", bit"),
+    ] {
+        assert!(s.execute(Command::ChargePlant { profile: Some(bad) }).is_err());
+    }
+    s.execute(Command::ChargePlant { profile: Some(guarded) }).unwrap();
+    run(&mut s, 3);
+    assert_eq!(plant(&s).source(), Some("direct"));
+    assert_eq!(plant(&s).fill().unwrap().raw, 1234);
+    run(&mut s, 3);
+    assert_eq!((plant(&s).publications(), plant(&s).rejected()), (2, 1));
+    assert_eq!((plant(&s).fill(), plant(&s).source()), (None, None));
+}
+
+#[test]
 fn bad_binding_is_atomic_and_bad_source_is_not_a_fallback() {
     let (mut s, text) = fixture(1234, 1000);
     s.execute(Command::ChargePlant { profile: Some(text.clone()) }).unwrap();

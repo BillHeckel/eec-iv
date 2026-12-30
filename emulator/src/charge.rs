@@ -119,8 +119,7 @@ impl ChargeProfile {
             let Value::Table(r) = row else { return Err(bad()) };
             let name = r.get("name").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or_else(bad)?;
             let word = r.get("word").and_then(Value::as_str).and_then(|s| ram(s, true)).ok_or_else(bad)?;
-            let flag = if index + 1 == rows.len() {
-                if r.entries.len() != 2 { return Err(bad()) }
+            let flag = if index + 1 == rows.len() && r.entries.len() == 2 {
                 None
             } else {
                 if r.entries.len() != 4 { return Err(bad()) }
@@ -254,17 +253,20 @@ impl ChargePlant {
         self.publications += 1;
         let byte = |a| cpu.bus.peek65(0, a); // common area below 0x2000
         let word = |a: u16| u16::from_le_bytes([byte(a), byte(a + 1)]);
-        let source = p.sources.iter().position(|s| s.flag.is_none_or(|(a, mask)| byte(a) & mask != 0))
-            .expect("the last source is unconditional");
+        // A partially traced selector may have no default. Select by
+        // flags first: equal source words do not establish provenance.
+        let selected = p.sources.iter().position(|s| s.flag.is_none_or(|(a, mask)| byte(a) & mask != 0));
         let raw = word(p.selected);
         let reference = p.reference(cpu);
-        if cpu.pc != p.next_pc || Some(cpu.fetch_bank()) != p.writer.bank || raw != word(p.sources[source].word)
-            || reference == 0 || cpu.bus.peek_at(p.count_at) != p.cylinders {
+        let Some(source) = selected.filter(|&i| {
+            cpu.pc == p.next_pc && Some(cpu.fetch_bank()) == p.writer.bank && raw == word(p.sources[i].word)
+                && reference != 0 && cpu.bus.peek_at(p.count_at) == p.cylinders
+        }) else {
             self.rejected += 1;
             self.last = None;
             self.shaft_signal();
             return;
-        }
+        };
         let speed_raw = word(p.speed);
         let rpm = f64::from(speed_raw) / f64::from(p.speed_scale);
         let grams = f64::from(raw) * 453.59237 / f64::from(p.counts_per_lb);

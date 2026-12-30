@@ -652,7 +652,12 @@ and request `charge` after each completed store, not at its breakpoint.
   cylinder-count byte, writer and following PC, selected word, speed word and
   scale, counts per pound and normalization divisor address. Use canonical
   banked ROM addresses and aligned common RAM words. The first set flag bit in
-  `sources` wins; the last source must be unconditional.
+  `sources` wins. Only the final source may omit both `flag` and `bit`
+  to supply an unconditional default. If the last source is guarded and
+  none matches, reject the publication and clear the previous sample.
+  This lets a [stock V6 profile](../../research/09-calibrations/BWAK3N2/charge.toml)
+  accept a verified path without guessing which other path delivered
+  a numerically identical word.
 - A completed writer counts even if the word is unchanged. The model compares
   the resulting RAM word with the selected source. A mismatched source,
   cylinder count, zero divisor or unexpected fall-through increments

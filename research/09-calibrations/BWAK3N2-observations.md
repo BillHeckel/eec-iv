@@ -93,3 +93,78 @@ at D4 on the three compact images and C4 on the full one. These runs do
 not validate a running engine, a mass unit for one raw count, or the
 physical geometry. The divide establishes a dimensionless ratio. Neither
 the divisor nor an engine displacement can stand in for the live numerator.
+
+## Stock V6 air model
+
+The [external profile](BWAK3N2/charge.toml) is for R2 only. The requested
+3.5 L and four valves per cylinder describe the intended plant, not decoded
+calibration data. The count byte at 1:3D02 is six. Air comes from the
+completed foreground write to 0156, never a displacement calculation,
+1216, 1210 or the reference. The profile deliberately has no default
+source. If CA bit 7 is clear, or the published word differs from 1214,
+the model rejects that sample rather than assigning an unverified role.
+
+**FACT (SP2).** The static references to 013E did not identify its
+speed writer. A word write watch stopped at 0:3B2C, returning to
+0:3B2F. With the F2 start, converter channel 1 at 24576 and the same
+1600 setting, watch four bytes at 1:B1FC for reads. After two reads by
+9:759C and 9:75A0, 0:3B08 read 1:B1FC and 0:3B0B read 1:B1FE.
+At 0:3B0E the low and high words in R34 and R36 formed 20000000.
+
+Repeat on separate loads with inputs starting either after 200000
+instructions or at the first 8:6A74. Request 800, 1375, 1600, 2300
+or 3200 rpm with three pulses per revolution on HSI0. The synthetic
+HSI6 wave is high five periods and low one. Use twice the rounded
+half period in machine states for one period. For eight successive
+speed updates per load:
+
+1. Break at 0:3B08, then 0:3B0E. Check the numerator before normalization.
+2. At 0:3B21 compare R38 and R3A with the word at 0148 and byte at 9A,
+   respectively. The combined denominator is the low word plus 65536
+   times the high byte.
+3. Watch the completed 013E write. In all 80 samples the raw result
+   equaled `floor(20000000 / denominator)`. The observed denominators
+   ranged from 1562 to 6250. At the 3200 setting, 1562 and 1563 gave
+   12804 and 12795. Do not substitute four times the requested speed.
+
+**INFERENCE.** At the [modeled timer rate](8065-image-checks.md#bwak-elapsed-time-conversion)
+of 250000 ticks/s with three periods per revolution, the numerator is
+consistent with four counts per rpm. The [independent meter calculation](8065-charge-scale.md#mass-scale-and-its-limits)
+supports 4194304 counts/lb. The profile retains raw units and labels
+the resulting mass and flow as inferred. Neither result confirms sensor
+geometry, oscillator frequency or air mass on hardware.
+
+**FACT (FG2).** With the F2 start, repeat at 800, 1600 and 3200 with
+channel 1 at 0, 24576 and 32768. For each of the first 16 publications
+compare R48, 1214 and CA bit 7 at 0:4FE7, then 0156 immediately after
+that store and 1288 after 0:5101. All 144 foreground samples were 5703
+and all 144 downstream values were 33222. The integral at 1216 differed
+in every case. At 48 stops there had not yet been a speed update. At
+12 others the speed was older than 400000 states (50 ms) even though
+the fill had just been published. The two timestamps are distinct.
+
+**FACT (BG2).** Starting instead after 200000 instructions at channel 1
+= 24576 separates the foreground from the other writer. At all three
+speeds the first foreground raw and downstream words were 2097 and
+12215. Immediately before 8:67A9, 1214 was 5703 but 0156 was still
+2097. The next instruction changed 0156, not the model's last foreground
+sample or its timestamp. Only on the next 0:4FE7 publication did the
+model report 5703 (about 0.616750 g inferred). At the 1600 setting that
+was publication 64, with an integral of 2465 and speed word 6400.
+This is a change between two estimates on the same selector arm,
+not a transition out of crank mode or evidence of combustion.
+
+To reproduce the 1600 BG2 check, from `emulator/` set `BWAK3N2_ROM`
+to the absolute path of the unmodified compact stock image without an
+adjacent ledger. The [test](../../emulator/bench/tests/charge_bwak.rs)
+requires the R2 image fingerprint. Omit `-- --include-ignored` for
+the ROM-free profile check alone.
+
+```sh
+cargo test --locked -p eec-bench --test charge_bwak -- --include-ignored
+cargo test --locked -p eec-emu --test charge_plant
+```
+
+**FACT (ID2).** The stock profile attached to R2 at 8000000 states/s
+but refused R3, R4 and R5 by identity, and R2 at 9000000 by clock.
+This is not a plant or a complete ledger for the other exports.
