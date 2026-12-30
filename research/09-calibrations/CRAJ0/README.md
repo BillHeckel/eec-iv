@@ -6,7 +6,8 @@ The [strategy ledger](./ledger.toml) groups AOL3 and LAQ2 under one 8065 code si
 |---|---|
 | Why do the two periodic requests use different time references? | [Timer scale and scheduling](./technical-notes.md#timer-scale-and-scheduling) |
 | Which routines run on each of the 16 foreground phases? | [Foreground phases](./technical-notes.md#foreground-phases) |
+| Which charge word feeds a particular load calculation? | [AOL3 foreground selection and background copy](./charge.md) |
 | Where does bank 1 code resume after the data tables? | [Interrupt dispatch](./technical-notes.md#interrupt-dispatch) |
 | How can I check the results? | [Image, source revision and trace procedure](./sources.md) |
 
-These notes do not change the shared ledger or the emulator. Neither image has a complete hardware definition here.
+These notes do not change the shared ledger. Neither image has a complete hardware definition here.

@@ -52,8 +52,30 @@ word. The instruction limit is a safety bound, not the observation point.
 Use the selector, register and value in the corresponding row for the other
 loads. These are reset observations only, not validation of engine operation.
 
+For R1, see [AOL3 foreground charge and the background copy](CRAJ0/charge.md).
 For R2 through R5, see [BWAK3N2 charge selection and publication](BWAK3N2-observations.md).
 For R6, see [ODAL1FA input, charge and monitor checks](ODAL1FA-observations.md).
+
+## Checking a PC outside the static walk
+
+**FACT (O2 to O6, reset state).** Load each image separately with the
+settings below. Use [operands](../../emulator/bench/README.md#operands)
+on the banked PC, not the address of its data. For example:
+
+```json
+{"cmd":"operands","addr":"8:0x67A9"}
+```
+
+| Images | In the walk | Outside the walk, explicitly decoded |
+|---|---|---|
+| O2 to O5, BWAK3N2 | 0:4FE7 writes 0156, 0:50EC reads it, 0:50F7 divides by 1:32D0 | 8:67A9 writes 0156; 8:6A74 writes 012A |
+| O6, ODAL1FA | 0:50E1 writes 10BA | 9:B274 reads 10BA; 9:B27D and 8:80D5 divide by 1:2DEA |
+
+All 24 explicit queries resolved their operands without advancing the
+machine. These were **static checks**, not additional executions. See the
+individual notes for the independent runtime watches and the
+[AOL3 comparison](CRAJ0/charge.md#three-consumers-two-times-of-sampling)
+for a case where a site outside the walk had a nonzero execution count.
 
 ## Timer consumers and nominal rates
 

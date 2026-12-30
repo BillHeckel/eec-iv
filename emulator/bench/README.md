@@ -287,6 +287,7 @@ with another cylinder count than the strategy's own is refused, and a load drops
 ```
 | `plant` | `none`, `bench` or `engine` |
 | `time_s`, `states`, `instructions`, `pc` | emulated time, machine states, instructions run since the machine was built, program counter |
+| `fetch_pc` | address of the next instruction, including the 8065 fetch bank as in `run.pc`. The existing `info.pc` remains the unqualified offset. |
 | `edits` | number of calibration edits |
 | `snapshots` | snapshot names |
 
@@ -1112,6 +1113,33 @@ The listing stops at 0xFFFF; a bank absent from the image is an error.
 {"cmd":"disassemble","addr":"0x56EC","count":3}
 {"ok":true,"cmd":"disassemble","instructions":[{"addr":"0x56EC","bytes":"a0 a6 30","text":"ldw   R30,Ra6"},{"addr":"0x56EF","bytes":"a0 a8 32","text":"ldw   R32,Ra8"},{"addr":"0x56F2","bytes":"ad 0a 34","text":"ldzbw R34,a"}]}
 ```
+
+### operands
+
+Decode a single candidate instruction at a ROM address, even if the program
+walk missed it. Start with a PC from a watchpoint or breakpoint. This query
+does not execute anything or add an entry to the index.
+
+```json
+{"cmd":"operands","addr":"9:0x2345"}
+```
+
+- `addr`, `instruction` and `len` describe the current bytes at the requested
+  start. As for `disassemble`, an unqualified 8065 address selects bank 8.
+  An absent bank, a start below ROM, an illegal opcode or a decode that would
+  run off the end of the bank is rejected.
+- `in_walk` says whether that address starts an instruction in the original
+  static index. `executions` counts instruction starts there since load, not
+  accesses to a particular operand. Neither field certifies the current bytes
+  if they have since been edited. A zero count is not proof of unreachable code.
+- `reads` and `writes` list explicit operands as `addr` and byte `size`, including
+  pointer registers. These are estimates from the same static resolver as
+  `slice`, not bus events. `unresolved` flags memory through an unknown base;
+  the unresolved target is omitted. A ROMBANK prefix takes precedence over
+  the inferred data bank. `data_bank_source` reports `prefix`, `startup`,
+  `boot_fallback` (bank 8 if unknown) or `flat` (8061, `data_bank: null`).
+  The 8065 register-bank assumption is RB=0. Use a watch to confirm the
+  actual address, access width and timing on the path of interest.
 
 ### program, functions, function, xrefs, ram_vars, cal_reads, coverage
 

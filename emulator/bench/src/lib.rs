@@ -416,6 +416,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         fields: &[f("addr", BANK_ADDR, Required, "start; default ROM bank 8 on an 8065"), f("count", "integer 1-1000", Optional, "instructions; default 20")],
     },
     CommandSpec {
+        name: "operands",
+        about: "Decode one candidate ROM instruction with static operand addresses, walk membership and execution count.",
+        fields: &[f("addr", BANK_ADDR, Required, "instruction start; default ROM bank 8 on an 8065")],
+    },
+    CommandSpec {
         name: "program",
         about: "The program database's summary: counts, base registers, lookup routines and roots (8061 and 8065 images).",
         fields: &[],
@@ -1464,6 +1469,7 @@ pub fn parse_command(request: &Json, base: &Path) -> Result<Command, String> {
             y_signed: a.opt("y_signed", boolean)?.unwrap_or(false),
         },
         "disassemble" => Command::Disassemble { addr: a.req("addr", bank_addr)?, count: a.opt("count", u16v)?.unwrap_or(20) },
+        "operands" => Command::Operands { addr: a.req("addr", bank_addr)? },
         "program" => Command::Program,
         "functions" => Command::Functions,
         "function" => Command::Function { addr: a.req("addr", bank_addr)? },
@@ -1911,6 +1917,18 @@ mod tests {
         assert_eq!(command_json(&c), req);
         assert_eq!(parse(json!({"cmd":"disassemble","addr":8192})), Ok(Command::Disassemble { addr: Addr::plain(0x2000), count: 20 }));
         assert!(parse(json!({"cmd":"disassemble","addr":"16:0x2345"})).is_err());
+    }
+
+    #[test]
+    fn operand_queries_round_trip_banked_and_plain_addresses() {
+        for addr in [Addr::banked(0, 0x2345), Addr::banked(9, 0x2345), Addr::plain(0x2345)] {
+            let req = json!({"cmd":"operands", "addr":addr.to_string()});
+            let c = parse(req.clone()).unwrap();
+            assert_eq!(c, Command::Operands { addr });
+            assert_eq!(command_json(&c), req);
+        }
+        assert!(parse(json!({"cmd":"operands"})).is_err());
+        assert!(parse(json!({"cmd":"operands","addr":"16:0x2345"})).is_err());
     }
 
     #[test]

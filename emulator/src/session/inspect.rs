@@ -392,15 +392,31 @@ impl Session {
             .map_err(Clone::clone)
     }
 
+    /// Select the listing bank independently of the live fetch and data banks.
+    fn listing_bank(&self, addr: Addr) -> Result<u8, SessionError> {
+        let bank = addr.bank.unwrap_or(crate::image::BOOT_BANK);
+        if bank > crate::addr::MAX_BANK || !self.st().cpu.bus.has_image_bank(bank) {
+            return Err(SessionError::NoBank(bank));
+        }
+        Ok(bank)
+    }
+
+    pub(super) fn instruction_operands(&self, addr: Addr) -> Response {
+        let bank = self.listing_bank(addr)?;
+        let cpu = &self.st().cpu;
+        let p = self.program()?;
+        check(addr.addr >= p.rom_start, || format!("{addr} is below ROM"))?;
+        let at = p.loc(addr)?;
+        let ins = if p.banked { cpu.decode_in_bank(bank, addr.addr) } else { cpu.decode_at(addr.addr) };
+        check(addr.addr as u32 + ins.len as u32 <= 0x10000, || format!("instruction at {addr} crosses the bank boundary"))?;
+        check(!matches!(ins.kind, crate::decode::Kind::Illegal(_)), || format!("illegal opcode at {addr}"))?;
+        Ok(p.operands_value(&ins, at, self.executed()))
+    }
+
     pub(super) fn disassemble(&self, addr: Addr, count: u16) -> Response {
         check((1..=MAX_DISASSEMBLE).contains(&count), || format!("count must be 1-{MAX_DISASSEMBLE}"))?;
+        let bank = self.listing_bank(addr)?;
         let cpu = &self.st().cpu;
-        // Select once. decode_at follows the live fetch bank, while peek8 sees boot
-        // memory. Neither choice is correct for an arbitrary 8065 listing.
-        let bank = addr.bank.unwrap_or(crate::image::BOOT_BANK);
-        if bank > crate::addr::MAX_BANK || !cpu.bus.has_image_bank(bank) {
-            return Err(SessionError::NoBank(bank).into());
-        }
         let banked = self.banked();
         let mut out = Vec::new();
         let mut a = addr.addr as u32;

@@ -39,6 +39,7 @@ ROM=../research/09-calibrations/GUFB/roms/A9L.bin
 | What image is this, and which ledger matches it? | `load`, `info`, `strategies`, `strategy`, `ledger` | [load](../bench/README.md#load), [info](../bench/README.md#info), [ledgers](../bench/README.md#ledgers-ledger-ledger_write) |
 | What code is there, how is it organised? Who calls this routine? What reads this address? | `program`, `functions`, `function`, `xrefs`, `ram_vars`, `cal_reads`, `disassemble` | [program database](../bench/README.md#program-functions-function-xrefs-ram_vars-cal_reads-coverage) |
 | How much of the code did my run execute? | `coverage` (after a `run` or `routine`) | same section |
+| A watch stopped at a site missing from the walk. What operands does that instruction name? | `operands` on the banked writer or reader PC, then confirm with a watch. Separate the static estimate from the execution count. | [single-site operands](../bench/README.md#operands) |
 | Who calls this function, and whom does it call, levels deep (across banks on an 8065)? | `callgraph` | [analysis](../bench/README.md#analysis-slice-find_value-callgraph) |
 | What code and which calibration feed this RAM variable or register? | `slice` (static; then confirm with `watch` or `probe`) | same section |
 | Where in RAM is the value I can change (RPM, a timer, a counter) kept? | `find_value` (`start`, change the input, then `ratio`, `changed`, `equals`, ...) | same section |

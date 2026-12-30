@@ -316,6 +316,9 @@ pub enum Command {
     FunctionPoints { addr: u16, word: bool, x_signed: bool, y_signed: bool },
     /// Linear decoding in one bank. Plain ROM addresses select the boot bank on an 8065.
     Disassemble { addr: Addr, count: u16 },
+    /// Decode one candidate ROM instruction, even outside the program walk.
+    /// Operand estimates are static, execution counts are measured separately.
+    Operands { addr: Addr },
     /// The program database's summary (`crate::program`, analysis-workbench.md AN0): counts,
     /// base registers, lookup routines and roots, on an 8061 or an 8065 image.
     Program,
@@ -870,7 +873,7 @@ impl Command {
                 put("addr", addr.to_string().into());
                 put("count", (*count).into());
             }
-            Command::Function { addr } => put("addr", addr.to_string().into()),
+            Command::Function { addr } | Command::Operands { addr } => put("addr", addr.to_string().into()),
             Command::Xrefs { addr, len } => {
                 put("addr", addr.to_string().into());
                 put("len", (*len).into());
@@ -1165,6 +1168,7 @@ impl Command {
             | Command::TableCells { .. }
             | Command::FunctionPoints { .. }
             | Command::Disassemble { .. }
+            | Command::Operands { .. }
             | Command::Program
             | Command::Functions
             | Command::Function { .. }
@@ -1320,6 +1324,7 @@ impl Command {
             Command::TableCells { .. } => "table_cells",
             Command::FunctionPoints { .. } => "function_points",
             Command::Disassemble { .. } => "disassemble",
+            Command::Operands { .. } => "operands",
             Command::Program => "program",
             Command::Functions => "functions",
             Command::Function { .. } => "function",

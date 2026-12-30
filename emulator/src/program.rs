@@ -1556,6 +1556,34 @@ impl Program {
         obj(v)
     }
 
+    /// One explicit decode, not a new root or a speculative addition to the index.
+    /// The address may have executed even if the static walk never reached it.
+    pub fn operands_value(&self, ins: &Instr, at: Loc, executed: &[u32]) -> Value {
+        let ops = self.operands(ins, at);
+        let fields = |xs: Vec<(Loc, u8)>| {
+            Value::List(xs.into_iter().map(|(a, n)| obj(vec![("addr", self.at(a)), ("size", n.into())])).collect())
+        };
+        let bank_source = match (self.banked, ins.rombank, self.data_bank) {
+            (false, _, _) => "flat",
+            (_, Some(_), _) => "prefix",
+            (_, _, Some(_)) => "startup",
+            _ => "boot_fallback",
+        };
+        let bank = self.banked.then(|| ins.rombank.or(self.data_bank).unwrap_or(crate::image::BOOT_BANK));
+        obj(vec![
+            ("addr", self.at(at)),
+            ("instruction", ins.to_string().into()),
+            ("len", ins.len.into()),
+            ("in_walk", self.instr(at).is_some().into()),
+            ("executions", hits(executed, at).into()),
+            ("data_bank", bank.map(Value::from).into()),
+            ("data_bank_source", bank_source.into()),
+            ("reads", fields(ops.reads)),
+            ("writes", fields(ops.writes)),
+            ("unresolved", ops.unresolved.into()),
+        ])
+    }
+
     /// The `xrefs` response: references to `addr..addr + len`, and those the instruction at
     /// `addr` makes.
     pub fn xrefs_value(&self, addr: Loc, len: u16) -> Value {

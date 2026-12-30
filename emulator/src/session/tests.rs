@@ -121,6 +121,59 @@ fn disassemble_uses_one_8065_bank_for_both_text_and_bytes() {
 }
 
 #[test]
+fn operand_queries_do_not_add_speculative_code_to_the_walk() {
+    let mut s = Session::new();
+    let mut image = vec![0xff; 0x36000];
+    let layout = BankLayout { map: vec![0, 1, 9, 8], short: Some(1) };
+    // At reset, enable expansion then jump from bank 8 to the loop at 0:2100.
+    image[0x28000..0x28008].copy_from_slice(&[0x91, 0x10, 0x0a, 0x10, 0, 0xe7, 0xf8, 0]);
+    image[0x100..0x105].copy_from_slice(&[0xc0, 0x43, 0x30, 0x27, 0xfb]);
+    // Same offset in bank 9, not a root. ROMBANK 1; ldw R34,[R0+3124].
+    image[0x1a100..0x1a107].copy_from_slice(&[0x10, 1, 0xa3, 1, 0x24, 0x31, 0x34]);
+    image[0x1a107..0x1a10a].copy_from_slice(&[0xa2, 0x70, 0x38]); // unknown pointer
+    image[0x1a10a] = 0xc1; // illegal
+    image[0x27fff] = 0xa1; // truncated immediate
+    let initial = s.execute(Command::Load { path: "operands".into(), image, layout: Some(layout) }).unwrap();
+    assert_eq!(initial.get("fetch_pc").and_then(Value::as_str), Some("8:0x2000"));
+    let original_log = s.log().to_vec();
+    let query = |bank, addr| Command::Operands { addr: Addr::banked(bank, addr) };
+    let before = s.execute(Command::Program).unwrap();
+    let q = s.execute(query(9, 0x2100)).unwrap();
+    assert_eq!(q.get("in_walk").and_then(Value::as_bool), Some(false));
+    assert_eq!(q.get("executions").and_then(Value::as_i64), Some(0));
+    assert_eq!(q.get("data_bank_source").and_then(Value::as_str), Some("prefix"));
+    assert_eq!(q.get("data_bank").and_then(Value::as_i64), Some(1));
+    let reads = q.get("reads").unwrap().as_list().unwrap();
+    assert!(reads.iter().any(|r| r.get("addr").and_then(Value::as_str) == Some("1:0x3124") && r.get("size").and_then(Value::as_i64) == Some(2)));
+    assert_eq!(q.get("unresolved").and_then(Value::as_bool), Some(false));
+    let ptr = s.execute(query(9, 0x2107)).unwrap();
+    assert_eq!(ptr.get("unresolved").and_then(Value::as_bool), Some(true));
+    assert_eq!(s.execute(Command::Program).unwrap(), before);
+    for cmd in [query(9, 0xffff), query(9, 0x210a), query(2, 0x2100), query(8, 0x100)] {
+        assert!(s.execute(cmd).is_err());
+    }
+    assert_eq!(s.log(), original_log);
+    assert_eq!(s.cpu().unwrap().states, 0);
+    let run = s.execute(Command::Run(RunLength::Instructions(3))).unwrap();
+    let info = s.execute(Command::Info).unwrap();
+    assert_eq!(run.get("pc"), info.get("fetch_pc"));
+    assert_eq!(info.get("pc").and_then(Value::as_str), Some("0x2103"));
+    assert_eq!(info.get("fetch_pc").and_then(Value::as_str), Some("0:0x2103"));
+    let here = s.execute(query(0, 0x2100)).unwrap();
+    assert_eq!(here.get("in_walk").and_then(Value::as_bool), Some(true));
+    assert_eq!(here.get("executions").and_then(Value::as_i64), Some(1));
+    let writes = here.get("writes").unwrap().as_list().unwrap();
+    assert_eq!(writes[0].get("addr").and_then(Value::as_str), Some("0x0142"));
+    assert_eq!(s.execute(query(9, 0x2100)).unwrap(), q);
+    assert_eq!(s.execute(Command::Operands { addr: Addr::plain(0x2100) }).unwrap(), s.execute(query(8, 0x2100)).unwrap());
+    let mut flat = loaded();
+    let q = flat.execute(Command::Operands { addr: Addr::plain(0x2000) }).unwrap();
+    assert_eq!(q.get("data_bank"), Some(&Value::Null));
+    assert_eq!(q.get("data_bank_source").and_then(Value::as_str), Some("flat"));
+    assert!(flat.execute(query(9, 0x2100)).is_err());
+}
+
+#[test]
 fn word_direct_references_match_the_watch_and_last_writer() {
     use crate::bus65::WordDirectA0::{IgnoredEvenBank, SelectsOddBank};
     use crate::debug::WatchOn;
