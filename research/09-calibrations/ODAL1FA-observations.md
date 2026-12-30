@@ -183,6 +183,41 @@ cranking. Stale is a simulator policy, not a diagnosed ECU fault.
 This sweep neither fits the freshness cutoff nor establishes stable
 idle, actual load capacity or closed-loop fuel delivery.
 
+## Distinguishing a late fill from a mechanical stop
+
+**FACT (O6, simulation).** Repeat the loaded experiment from reset.
+Use 180, 200, 225, 240, 250, 270, 300, 320, 360, 400, 450, 480,
+600, 1200 and 3000 as generator settings. Scale the existing HSI6
+widths to seven and one sectors of 135000000 / setting states.
+Cross fixed and feedback with 200 and 400 N m and with the optional
+`max_speed_age_ms = 50` present or absent. Leave the publication
+budget at 50 ms. Request twelve successive 10BA watches per case,
+allowing 400000 instructions each; a budget exit is not a write.
+
+Each policy had 542 confirmed writes and 178 budget exits. All 60
+paired shaft histories agreed. With the extra speed check there
+were 92 stopped, 415 conditional and 35 speed-stale points. Nine
+of the 35 still had a running shaft. All 341 crank selections per
+policy dated to boot. In 220 of these the speed was positive and
+no older than 450000 states while the crank calculation was older.
+A crank estimate is not a speed timestamp.
+
+- At fixed 300 the first rotating estimate came at state 3265202.
+  With 200 N m, publication seven followed six by 450005 states:
+  five too late. With 400 N m the same series of controller fills
+  produced a zero-speed projection by publication six, before the
+  overrun. With 200 N m feedback, write four arrived 1900 states
+  after the projection expired; the fresh point did not reseed it.
+- At 320 with 200 N m feedback, write four paired speed word 1279
+  with age 609865. The extra rule withheld this point only. Both
+  shafts completed two sectors at that observation and three by
+  the next write, which again supported a point.
+
+**INFERENCE.** The choice of validity window matters near one
+publication per budget. A model cutoff is not a speed-clear command.
+**UNKNOWN:** physical cranking torque, usable estimate lifetime and
+the actual stall boundary. These are not recommended thresholds.
+
 ## Run the V8 experiment locally
 
 The [recipe](ODAL1FA/experiment.json) contains bench requests, not an

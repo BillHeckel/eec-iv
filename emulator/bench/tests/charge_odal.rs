@@ -1,4 +1,4 @@
-//! Local-image regressions for S6, FB6 and O1 through O5. No ROM in
+//! Local-image regressions for S6, FB6 and O1 through O6. No ROM in
 //! the test or executable. The recipe contains only bench requests.
 use eec_bench::{handle_line, parse_command, replay};
 use eec_emu::session::{BankLayout, Command, Session};
@@ -32,6 +32,10 @@ fn attachments() -> [Value; 2] {
 }
 
 fn begin(feedback: bool, rpm: u64) -> (Session, Value) {
+    begin_cell(feedback, rpm, 200, false)
+}
+
+fn begin_cell(feedback: bool, rpm: u64, load_nm: u64, speed_guard: bool) -> (Session, Value) {
     let mut plan: Value = serde_json::from_str(&DATA.read("experiment.json")).unwrap();
     let path = std::env::var("ODAL1FA_ROM").expect("ODAL1FA_ROM must name a local R6 image");
     plan["load"]["path"] = json!(path);
@@ -46,9 +50,16 @@ fn begin(feedback: bool, rpm: u64) -> (Session, Value) {
     );
     assert_eq!(load["edits"], 0);
     assert_eq!(load["states_per_second"], 9_000_000);
-    for q in attachments() {
-        request(&mut s, &q);
+    let [profile, mut engine] = attachments();
+    let cell = engine["cell"].as_str().unwrap();
+    assert!(cell.contains("load_nm = 200"));
+    let mut cell = cell.replacen("load_nm = 200", &format!("load_nm = {load_nm}"), 1);
+    if speed_guard {
+        cell.insert_str(0, "max_speed_age_ms = 50\n");
     }
+    engine["cell"] = json!(cell);
+    request(&mut s, &profile);
+    request(&mut s, &engine);
     // The first candidate is prepared during boot, before any pulse request.
     request(&mut s, &json!({"cmd":"track_writes","on":true}));
     // Preserve the original recipe in the P3 control.
@@ -238,6 +249,100 @@ fn slow_feedback_expires_before_the_controller_clears_speed() {
             &projection,
             frozen.get_or_insert_with(|| projection.clone())
         );
+    }
+}
+
+#[test]
+#[ignore = "set ODAL1FA_ROM to the local, original compact R6 image"]
+fn near_one_sector_per_budget_a_late_fill_is_not_a_stall() {
+    let mut reference = None;
+    for (feedback, load, n) in [(false, 200, 7), (false, 400, 7), (true, 200, 4)] {
+        let (mut s, plan) = begin_cell(feedback, 300, load, false);
+        request(&mut s, &plan["observe"][1]);
+        let mut fills = Vec::new();
+        let mut prior = Value::Null;
+        for i in 1..=n {
+            let event = request(&mut s, &plan["sample"][0]);
+            assert_eq!(event["stop"]["by"], "0:0x50E1");
+            let c = request(&mut s, &json!({"cmd":"charge"}));
+            let f = &c["fill"];
+            let r = &c["shaft"];
+            assert_eq!(c["publications"], i);
+            assert_eq!(c["rejected"], 0);
+            assert_eq!(c["max_age_states"], 450000);
+            assert_eq!(f["raw"], 4353);
+            assert_eq!(f["source_states"], 209724);
+            assert_eq!(f["age_states"], 0);
+            fills.push(f.clone());
+            if i < 3 {
+                assert_eq!(r["status"], "waiting");
+            } else {
+                assert_eq!(c["engine"]["status"], "conditional");
+                assert_eq!(r["origin_states"], 3265202);
+                if load == 400 && i >= 6 {
+                    assert_eq!(r["status"], "stalled");
+                    assert_eq!(r["rpm"].as_f64(), Some(0.0));
+                    assert!(r["stale_after_states"].is_null());
+                    if i == 7 {
+                        assert_eq!(r, &prior);
+                    }
+                } else if i == n {
+                    let cutoff = if feedback { 3715202 } else { 5065132 };
+                    assert_eq!(r["status"], "stale");
+                    assert!(r["rpm"].as_f64().unwrap() > 0.0);
+                    assert_eq!(r["stale_after_states"], cutoff);
+                    assert_eq!(
+                        f["states"].as_u64().unwrap() - cutoff,
+                        if feedback { 1900 } else { 5 }
+                    );
+                } else {
+                    assert_eq!(r["status"], "running");
+                }
+            }
+            prior = r.clone();
+        }
+        if !feedback {
+            assert_eq!(reference.get_or_insert_with(|| fills.clone()), &fills);
+        }
+    }
+}
+
+#[test]
+#[ignore = "set ODAL1FA_ROM to the local, original compact R6 image"]
+fn old_speed_suppresses_one_point_but_does_not_interrupt_rotating_feedback() {
+    let mut control = None;
+    for guard in [false, true] {
+        let (mut s, plan) = begin_cell(true, 320, 200, guard);
+        request(&mut s, &plan["observe"][1]);
+        let mut history = Vec::new();
+        for i in 1..=5 {
+            let event = request(&mut s, &plan["sample"][0]);
+            assert_eq!(event["stop"]["by"], "0:0x50E1");
+            let c = request(&mut s, &json!({"cmd":"charge"}));
+            let f = &c["fill"];
+            assert_eq!(c["feedback_active"], i >= 2);
+            assert_eq!(f["source_states"], 209724);
+            if i >= 2 {
+                assert_eq!(c["shaft"]["status"], "running");
+                assert_eq!(c["shaft"]["completed"], i - 2);
+                if i == 4 {
+                    assert_eq!(f["speed_age_states"], 609865);
+                    assert_eq!(f["speed_raw"], 1279);
+                }
+                if guard && i == 4 {
+                    assert_eq!(c["engine"]["status"], "speed_stale");
+                    assert!(c["engine"]["point"].is_null());
+                } else {
+                    assert_eq!(c["engine"]["status"], "conditional");
+                }
+            }
+            history.push((
+                f.clone(),
+                c["shaft"].clone(),
+                request(&mut s, &json!({"cmd":"inputs"})),
+            ));
+        }
+        assert_eq!(control.get_or_insert_with(|| history.clone()), &history);
     }
 }
 
