@@ -12,15 +12,21 @@ fn generated(raw: u16, reference: u16, cylinders: u8, speed: u16) -> (Session, S
 }
 
 fn program(raw: u16, reference: u16, cylinders: u8, speed: u16, repeat: bool) -> (Session, String) {
+    // Jump back to the store or loop without publishing.
+    with_tail(raw, reference, cylinders, speed, &[0x27, if repeat { 0xfb } else { 0xfe }])
+}
+
+fn with_tail(raw: u16, reference: u16, cylinders: u8, speed: u16, tail: &[u8]) -> (Session, String) {
     let mut s = Session::new();
     let mut image = vec![0xff; 0x36000];
     let [lo, hi] = raw.to_le_bytes();
     let [sl, sh] = speed.to_le_bytes();
     // Load source R30, load speed R36, store R30 through the odd direct
-    // spelling of 0142, then jump back to the store or loop without publishing.
-    image[0x28000..0x2800d].copy_from_slice(&[
-        0xa1, lo, hi, 0x30, 0xa1, sl, sh, 0x36, 0xc0, 0x43, 0x30, 0x27, if repeat { 0xfb } else { 0xfe },
+    // spelling of 0142, then execute this fixture's loop.
+    image[0x28000..0x2800b].copy_from_slice(&[
+        0xa1, lo, hi, 0x30, 0xa1, sl, sh, 0x36, 0xc0, 0x43, 0x30,
     ]);
+    image[0x2800b..0x2800b + tail.len()].copy_from_slice(tail);
     image[0xe800..0xe802].copy_from_slice(&reference.to_le_bytes());
     image[0xe802] = cylinders;
     let layout = BankLayout { map: vec![0, 1, 9, 8], short: Some(1) };
@@ -67,7 +73,10 @@ fn cell_session(raw: u16, reference: u16, speed: u16) -> Session {
 }
 
 fn configured(raw: u16, reference: u16, speed: u16, repeat: bool, cell: String) -> Session {
-    let (mut s, text) = program(raw, reference, 8, speed, repeat);
+    model(program(raw, reference, 8, speed, repeat), cell)
+}
+
+fn model((mut s, text): (Session, String), cell: String) -> Session {
     let profile = text.replace("litres = 1.6", "litres = 5.4").replace("valves_per_cylinder = 2", "valves_per_cylinder = 3");
     s.execute(Command::ChargePlant { profile: Some(profile) }).unwrap();
     s.execute(Command::ChargeEngine { engine: ENGINE.into(), cell }).unwrap();
@@ -81,6 +90,151 @@ fn shaft(raw: u16, repeat: bool, load: u32) -> Session {
 
 fn seconds(s: &mut Session, dt: f64) {
     s.execute(Command::Run(RunLength::Seconds(dt))).unwrap();
+}
+
+fn seed(s: &mut Session, crank: u8, sync: u8) {
+    // The 6.25 MHz fixture gives 39062.5 states per crank half period.
+    s.execute(Command::SetHsiWave { pin: crank, hz: 80.0 }).unwrap();
+    s.execute(Command::SetHsiPulse { pin: sync, high_states: 546875, low_states: 78125 }).unwrap();
+}
+
+#[test]
+fn feedback_takes_seed_phase_and_restores_the_same_pending_edges() {
+    let mut s = shaft(1000, true, 200);
+    seed(&mut s, 2, 5);
+    let mask = (1 << 2) | (1 << 5);
+    let levels = s.cpu().unwrap().bus.periph.hsi_pins() & mask;
+    s.execute(Command::ChargeFeedback { crank: 2, sync: 5 }).unwrap();
+    assert_eq!(plant(&s).feedback_pins(), mask);
+    assert!(!plant(&s).feedback_active());
+    run(&mut s, 3);
+    let t0 = plant(&s).shaft().unwrap().origin_states;
+    assert!(plant(&s).feedback_active());
+    s.execute(Command::SetHsi { pins: !levels }).unwrap();
+    let p = &s.cpu().unwrap().bus.periph;
+    assert_eq!(p.hsi_pins() & mask, levels);
+    assert_eq!((p.hsi_square_wave(2), p.hsi_square_wave(5), p.hsi_scheduled()), (0, 0, 2));
+    // Time the first toggle independently: the initial wave has already
+    // consumed t0 states. Restarting it here would delay this transition.
+    let eec_emu::charge::CycleStatus::Point(c) = plant(&s).cycle_at(t0) else { panic!("no point") };
+    let alpha = c.brake_nm - 200.0; // fixture inertia 1 kg m²
+    let w = 40.0 * std::f64::consts::PI;
+    let angle = std::f64::consts::FRAC_PI_2 * (39063 - t0) as f64 / 78126.0;
+    let dt = ((w * w + 2.0 * alpha * angle).sqrt() - w) / alpha;
+    let expected = t0 + (dt * 6_250_000.0).ceil() as u64;
+    s.execute(Command::Snapshot { name: "handoff".into() }).unwrap();
+    seconds(&mut s, 0.11);
+    let p = &s.cpu().unwrap().bus.periph;
+    let end = (p.hsi_edges, p.hsi_scheduled(), plant(&s).shaft());
+    let crank: Vec<_> = p.hsi_edges[2].iter().filter(|e| e.state > 0).collect();
+    let sync: Vec<_> = p.hsi_edges[5].iter().filter(|e| e.state > 0).collect();
+    assert_eq!(crank[0].state, expected);
+    assert!(crank.len() >= 16 && crank.windows(2).all(|w| w[1].state > w[0].state && w[0].high != w[1].high));
+    assert_eq!(sync.len(), 2);
+    assert!(!sync[0].high && sync[1].high);
+    assert!(crank[12].state < sync[0].state && sync[0].state <= crank[13].state);
+    assert!(crank[14].state < sync[1].state && sync[1].state <= crank[15].state);
+    s.execute(Command::Restore { name: "handoff".into() }).unwrap();
+    seconds(&mut s, 0.03);
+    s.execute(Command::Charge).unwrap();
+    seconds(&mut s, 0.08);
+    let p = &s.cpu().unwrap().bus.periph;
+    assert_eq!((p.hsi_edges, p.hsi_scheduled(), plant(&s).shaft()), end);
+}
+
+#[test]
+fn feedback_requires_exclusive_compatible_seeds_and_detaches_cleanly() {
+    let mut s = shaft(1000, true, 200);
+    let arm = || Command::ChargeFeedback { crank: 0, sync: 3 };
+    assert!(s.execute(arm()).is_err());
+    seed(&mut s, 0, 3);
+    s.execute(Command::SetHsiPulse { pin: 3, high_states: 546875, low_states: 50000 }).unwrap();
+    assert!(s.execute(arm()).is_err());
+    seed(&mut s, 0, 3);
+    let p = &mut s.runtime_mut().unwrap().cpu.bus.periph;
+    p.schedule_hsi_edge(2_000_000, 3, false);
+    assert!(s.execute(arm()).is_err());
+    let p = &mut s.runtime_mut().unwrap().cpu.bus.periph;
+    p.clear_hsi_schedule(1 << 3);
+    p.schedule_hsi_edge(2_000_000, 7, false);
+    assert!(s.execute(Command::ChargeFeedback { crank: 0, sync: 0 }).is_err());
+    assert!(s.execute(Command::ChargeFeedback { crank: 8, sync: 3 }).is_err());
+    s.execute(arm()).unwrap();
+    let n = s.log().len();
+    for cmd in [
+        arm(), Command::SetHsiWave { pin: 3, hz: 0.0 },
+        Command::SetPipRpm { rpm: 500.0, pips_per_rev: None },
+        Command::SetHsiPulse { pin: 0, high_states: 40000, low_states: 50000 },
+        Command::ChargeEngine { engine: ENGINE.into(), cell: CELL.into() },
+    ] {
+        assert!(s.execute(cmd).is_err());
+        assert_eq!(s.log().len(), n);
+    }
+    run(&mut s, 3);
+    assert!(plant(&s).feedback_active());
+    s.execute(Command::SetHsiWave { pin: 4, hz: 10.0 }).unwrap();
+    s.execute(Command::ChargePlant { profile: None }).unwrap();
+    let p = &s.cpu().unwrap().bus.periph;
+    assert_eq!(p.hsi_scheduled(), 1);
+    assert_eq!((p.hsi_square_wave(0), p.hsi_square_wave(3), p.hsi_pulse_low(3)), (39063, 546875, 78125));
+    assert_eq!(p.hsi_square_wave(4), 312500);
+}
+
+#[test]
+fn feedback_cancels_pending_edges_on_speed_loss_and_stall() {
+    use eec_emu::charge::ShaftStatus;
+    // The generated program clears its own speed word before publishing
+    // again. No external change to controller memory.
+    let zero_speed = with_tail(1000, 1200, 8, 2400, &[0xa1, 0, 0, 0x36, 0x27, 0xf7]);
+    for (mut s, status) in [
+        (model(zero_speed, format!("{CELL}\n{SHAFT}")), ShaftStatus::LostSignal),
+        (shaft(0, true, 5000), ShaftStatus::Stalled),
+    ] {
+        seed(&mut s, 7, 4);
+        s.execute(Command::ChargeFeedback { crank: 7, sync: 4 }).unwrap();
+        run(&mut s, 3);
+        assert!(s.cpu().unwrap().bus.periph.hsi_scheduled() > 0);
+        seconds(&mut s, 0.04);
+        assert_eq!(plant(&s).shaft().unwrap().status, status);
+        let p = &s.cpu().unwrap().bus.periph;
+        assert_eq!((p.hsi_scheduled(), p.hsi_square_wave(7), p.hsi_square_wave(4)), (0, 0, 0));
+        let edges = p.hsi_edges;
+        seconds(&mut s, 0.01);
+        assert_eq!(s.cpu().unwrap().bus.periph.hsi_edges, edges);
+    }
+}
+
+#[test]
+fn feedback_freezes_on_expiry_and_releases_on_reset_or_power_loss() {
+    use eec_emu::power::{KeyPosition, ModulePower, Release};
+    let mut s = shaft(1000, false, 200);
+    seed(&mut s, 1, 6);
+    let arm = || Command::ChargeFeedback { crank: 1, sync: 6 };
+    s.execute(arm()).unwrap();
+    seconds(&mut s, 0.06);
+    let p = &s.cpu().unwrap().bus.periph;
+    let edges = p.hsi_edges;
+    assert_eq!(p.hsi_scheduled(), 0);
+    assert!(edges[1].total() > 2);
+    let cutoff = plant(&s).fill().unwrap().states + 312500;
+    assert!(edges[1].iter().all(|e| e.state <= cutoff));
+    seconds(&mut s, 0.03);
+    assert_eq!(s.cpu().unwrap().bus.periph.hsi_edges, edges);
+    s.execute(Command::Reset).unwrap();
+    assert_eq!(plant(&s).feedback_pins(), 0);
+    assert_eq!(s.cpu().unwrap().bus.periph.hsi_square_wave(1), 39063);
+    *s.power_mut().unwrap() = ModulePower::new(Some((0x0700..=0x07ff).into()));
+    s.execute(arm()).unwrap();
+    run(&mut s, 3);
+    assert!(s.cpu().unwrap().bus.periph.hsi_scheduled() > 0);
+    let now = s.cpu().unwrap().states;
+    s.power_mut().unwrap().set_key(KeyPosition::Off, Release::None, now, 6_250_000).unwrap();
+    seconds(&mut s, 0.001);
+    assert!(!s.power().unwrap().module_on());
+    assert_eq!(plant(&s).feedback_pins(), 0);
+    assert_eq!(plant(&s).shaft(), None);
+    assert_eq!(s.cpu().unwrap().bus.periph.hsi_scheduled(), 0);
+    assert!(s.execute(arm()).is_err());
 }
 
 #[test]

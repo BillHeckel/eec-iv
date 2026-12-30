@@ -740,6 +740,16 @@ impl Periph {
         self.hsi_square_half[(pin & 7) as usize]
     }
 
+    /// Remaining states until a running generator toggles. Used to hand
+    /// off its phase without creating an edge at the switching instant.
+    pub(crate) fn hsi_remaining(&self, pin: u8) -> u64 {
+        self.hsi_square_next[(pin & 7) as usize].saturating_sub(self.states)
+    }
+
+    pub(crate) fn has_scheduled_hsi(&self, mask: u8) -> bool {
+        self.hsi_schedule.iter().any(|&(_, pin, _)| mask & (1 << pin) != 0)
+    }
+
     /// Drive HSI pin `pin` to `level` at machine state `at` (harness input).  The edge is
     /// captured with the timer value at `at`, even though it is applied at the end of the
     /// instruction that crosses it.  An edge at or before the current state fires on the next tick.

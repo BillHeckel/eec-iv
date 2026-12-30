@@ -533,8 +533,12 @@ impl Runtime {
                     let event = cpu.step();
                     if let Some(p) = st.charge.as_mut() {
                         match event {
-                            Event::None if publish => p.published(cpu),
+                            Event::None if publish => {
+                                p.published(cpu);
+                                p.drive_feedback(cpu);
+                            }
                             Event::WatchdogReset => p.restart(),
+                            _ if p.feedback_due(cpu.states) => p.drive_feedback(cpu),
                             _ => {}
                         }
                     }
@@ -551,7 +555,13 @@ impl Runtime {
                         t.illegal += 1;
                         t.first_illegal.get_or_insert((addr, op));
                     }
-                    Event::WatchdogReset => t.watchdog_resets += 1,
+                    Event::WatchdogReset => {
+                        t.watchdog_resets += 1;
+                        if st.feedback_pins() != 0 {
+                            st.release_feedback();
+                            apply_inputs(st);
+                        }
+                    }
                     _ => {}
                 }
                 // An attached DCL host follows the wire while the module runs (and drains the CART).
@@ -572,9 +582,12 @@ impl Runtime {
                     st.plant.power_on(&mut st.cpu);
                     hook.powered_up(&st.cpu);
                 }
-                Some(PowerEdge::Off(_)) if limit.max.is_some() => {
-                    t.stopped_unpowered = true;
-                    break;
+                Some(PowerEdge::Off(_)) => {
+                    st.stop_feedback();
+                    if limit.max.is_some() {
+                        t.stopped_unpowered = true;
+                        break;
+                    }
                 }
                 _ => {}
             }
@@ -616,6 +629,7 @@ impl Runtime {
 /// restart, inputs re-apply.
 pub fn after_power(st: &mut Runtime) {
     st.power_ons += 1;
+    st.release_feedback();
     if let Some(p) = st.charge.as_mut() {
         p.restart();
     }
@@ -639,10 +653,30 @@ pub fn after_power(st: &mut Runtime) {
 }
 
 
+impl Runtime {
+    pub(crate) fn feedback_pins(&self) -> u8 {
+        self.charge.as_ref().map_or(0, |p| p.feedback_pins())
+    }
+
+    pub(crate) fn release_feedback(&mut self) {
+        if let Some(p) = &mut self.charge { p.release(&mut self.cpu); }
+    }
+
+    pub(crate) fn stop_feedback(&mut self) {
+        let mask = self.feedback_pins();
+        if mask == 0 { return }
+        self.release_feedback();
+        for pin in 0..8 {
+            if mask & (1 << pin) != 0 { self.cpu.bus.periph.set_hsi_square_wave(pin, 0); }
+        }
+        if let Some(p) = &mut self.charge { p.restart(); }
+    }
+}
+
 /// Pins driven by a wave generator or by the plant (their level entries do nothing).
 pub fn generator_pins(st: &Runtime) -> u8 {
     let p = &st.cpu.bus.periph;
-    (0..8u8).filter(|&pin| p.hsi_square_wave(pin) != 0).fold(st.plant.owned_hsi(), |m, pin| m | 1 << pin)
+    (0..8u8).filter(|&pin| p.hsi_square_wave(pin) != 0).fold(st.plant.owned_hsi() | st.feedback_pins(), |m, pin| m | 1 << pin)
 }
 
 /// Pushes the inputs into the machine, as the UI does: A/D values on channels the plant does not
@@ -660,7 +694,7 @@ pub fn apply_inputs(st: &mut Runtime) {
         }
     }
     let owned_ad = st.plant.owned_ad();
-    let owned_hsi = st.plant.owned_hsi();
+    let owned_hsi = st.plant.owned_hsi() | st.feedback_pins();
     let mut want_half = [0u64; 8];
     let mut pulses = st.inputs.pulse_states;
     for (half, &hz) in want_half.iter_mut().zip(&st.inputs.wave_hz) {

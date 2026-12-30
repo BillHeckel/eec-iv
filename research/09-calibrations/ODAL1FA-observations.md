@@ -3,7 +3,8 @@
 Scope: [R6 only](8065-image-checks.md#reset-observations), calibration
 `968d52029ac206e0`. All addresses and register names are hexadecimal;
 arithmetic and counts are decimal unless marked otherwise. These are
-unmodified-image simulations without a ledger or plant. The [9,000,000
+unmodified-image simulations with no ledger or conventional plant. The
+charge experiments specify their own optional models. The [9,000,000
 states/s model](8065-image-checks.md#timer-consumers-and-nominal-rates) is
 an inference. No pin assignment, physical speed, air-mass unit, shift
 quality, emissions result or completed monitor follows from these runs.
@@ -81,6 +82,38 @@ explicit experiments, not measured engine or drivetrain parameters.
 only bounds the projection. No limiter, controller synchronization,
 measured actuator response, engine start, sustained idle or load tracking
 is implied. The original diagnostic generators still drive the image.
+
+## Simulated timing feedback
+
+**FACT (FB6, simulation only).** Repeat S6 with
+[`charge_feedback`](../../emulator/bench/README.md#charge_feedback)
+on HSI0 and HSI6 immediately after setting the second generator. Stop
+at 0:50E1 and watch the write to 10BA returning at 0:50E5. Read
+`charge` and `inputs` after each store. For all eight fresh loads,
+the first four publications had zero speed. The fifth handed the
+existing wave phases to the shaft. The first five raw words, states,
+sources, speed readings and normalized ratios matched S6 in every case.
+
+At matching publication numbers, not matching times, 66 of 128 speed
+words at 0186 and 36 of 128 selected fills at 10BA differed from S6.
+The selected source never differed. With converter channel 1 at 24576,
+the 16th speed word was 5151 at 200 N m and 4459 at 400 N m, versus
+4799 for both open-loop runs. The corresponding selected words were
+5997 and 5700, versus 6059 for both controls. Each condition also ran
+without stops after arming, using the same total executed instruction
+count. All eight final charge and input reports matched the stopped runs.
+
+**INFERENCE.** With the [quarter-rpm interpretation](8065-charge-scale.md),
+the two controller estimates are 1287.75 and 1114.75 rpm. The respective
+shaft projections were about 1371.08 and 1114.70 rpm. They need not
+coincide: the model returns timing edges, not a speed word. This tests a
+simulated path from selected cylinder air through mechanical work and
+edge timing to the controller. It does not identify the speed filter.
+
+**UNKNOWN.** Actual crank and sync waveforms, physical pin assignments
+and absolute cylinder phase. The cycle still assumes fuel, combustion
+and spark conditions rather than measuring controller actuator delivery.
+The synthetic spin-up is not evidence of a start or sustained operation.
 
 ## Reproducing the input conditions
 

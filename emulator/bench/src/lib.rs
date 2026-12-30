@@ -298,6 +298,11 @@ pub const COMMANDS: &[CommandSpec] = &[
             f("cell", "string", Required, "test-cell TOML text, at most 16 KiB"),
         ],
     },
+    CommandSpec {
+        name: "charge_feedback",
+        about: "Arm a simulated crank and sync pair for handoff to shaft angle.",
+        fields: &[f("crank", "integer 0-7", Required, "square-wave HSI"), f("sync", "integer 0-7", Required, "one-sector-low HSI")],
+    },
     CommandSpec { name: "charge", about: "Read the last completed cylinder fill estimate, source and optional cycle.", fields: &[] },
     CommandSpec {
         name: "plant_files",
@@ -1426,6 +1431,7 @@ pub fn parse_command(request: &Json, base: &Path) -> Result<Command, String> {
         "plant" => Command::Plant(a.req("plant", plant)?),
         "charge_plant" => Command::ChargePlant { profile: a.opt("profile", charge_text)? },
         "charge_engine" => Command::ChargeEngine { engine: a.req("engine", charge_text)?, cell: a.req("cell", charge_text)? },
+        "charge_feedback" => Command::ChargeFeedback { crank: a.req("crank", |v| ranged(v, 0, 7))?, sync: a.req("sync", |v| ranged(v, 0, 7))? },
         "charge" => Command::Charge,
         "plant_files" => {
             let id = |v: &Json| v.as_str().filter(|s| !s.is_empty() && s.len() <= 64).map(str::to_string).ok_or_else(|| "a file id (1 to 64 characters)".to_string());

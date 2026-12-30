@@ -727,13 +727,26 @@ impl Session {
                         Some(Box::new(p))
                     }
                 };
-                self.st_mut().charge = model;
+                let st = self.st_mut();
+                if st.feedback_pins() != 0 {
+                    st.release_feedback();
+                    apply_inputs(st);
+                }
+                st.charge = model;
                 Ok(self.charge_status())
             }
             Command::ChargeEngine { engine, cell } => {
                 check(self.st().edits.is_empty(), || "charge_engine: load the image without session edits".into())?;
                 self.st_mut().charge.as_mut().ok_or("charge_engine: attach charge_plant first")?
                     .set_engine(&engine, &cell).map_err(|e| e.to_string())?;
+                Ok(self.charge_status())
+            }
+            Command::ChargeFeedback { crank, sync } => {
+                let st = self.st_mut();
+                check(st.edits.is_empty() && st.power.module_on() && st.plant.kind() == PlantKind::None,
+                    || "charge_feedback: use a powered unedited image with plant none".into())?;
+                st.charge.as_mut().ok_or("charge_feedback: attach a charge engine with shaft first")?
+                    .arm(&st.cpu, crank, sync).map_err(|e| e.to_string())?;
                 Ok(self.charge_status())
             }
             Command::Charge => Ok(self.charge_status()),
@@ -1306,6 +1319,8 @@ impl Session {
             ("valves_per_cylinder", profile.valves_per_cylinder.into()),
             ("engine", engine),
             ("shaft", shaft),
+            ("feedback_pins", p.feedback_pins().into()),
+            ("feedback_active", p.feedback_active().into()),
             ("publications", p.publications().into()), ("rejected", p.rejected().into()), ("fill", fill),
         ])
     }
@@ -1823,6 +1838,7 @@ impl Session {
         let sps = self.st().cpu.states_per_second();
         check((1..=16).contains(&ppr), || "pips_per_rev must be 1-16 (a V8 has 4, a V6 3, a four-cylinder 2)".into())?;
         let st = self.st_mut();
+        check(st.feedback_pins() & 1 == 0, || "charge feedback owns PIP".into())?;
         check(st.plant.driven_hsi() & 1 == 0, || "the plant drives PIP (HSI0); use the engine command instead".into())?;
         // Below 1 RPM the wave is off, as before pips_per_rev existed.
         let hz = if rpm < 1.0 { 0.0 } else { rpm / 60.0 * ppr as f64 };
@@ -1837,6 +1853,7 @@ impl Session {
         check(pin < 8, || "pin must be 0-7 (HSI0-HSI7)".into())?;
         check(hz.is_finite() && (0.0..=MAX_WAVE_HZ).contains(&hz), || format!("hz must be 0-{MAX_WAVE_HZ} (0 = off)"))?;
         let st = self.st_mut();
+        check(st.feedback_pins() >> pin & 1 == 0, || format!("charge feedback owns HSI{pin}"))?;
         check(st.plant.driven_hsi() >> pin & 1 == 0, || format!("the plant drives HSI{pin}; choose the plant none first"))?;
         st.inputs.wave_hz[pin as usize] = hz;
         st.inputs.pulse_states[pin as usize] = None;
@@ -1851,6 +1868,7 @@ impl Session {
         let st = self.st_mut();
         let hz = st.cpu.states_per_second() as f64 / (f64::from(high) + f64::from(low));
         check(hz <= MAX_WAVE_HZ, || format!("pulse frequency exceeds {MAX_WAVE_HZ} Hz"))?;
+        check(st.feedback_pins() >> pin & 1 == 0, || format!("charge feedback owns HSI{pin}"))?;
         check(st.plant.driven_hsi() >> pin & 1 == 0, || format!("the plant drives HSI{pin}; choose the plant none first"))?;
         st.inputs.wave_hz[pin as usize] = hz;
         st.inputs.pulse_states[pin as usize] = Some((high, low));
@@ -1861,13 +1879,13 @@ impl Session {
     fn inputs(&self) -> Value {
         let st = self.st();
         let p = &st.cpu.bus.periph;
-        let plant_pins = st.plant.driven_hsi();
+        let plant_pins = st.plant.driven_hsi() | st.feedback_pins();
         let waves: Vec<Value> = (0..8u8)
             .filter(|&pin| p.hsi_square_wave(pin) != 0)
             .map(|pin| {
                 let half = p.hsi_square_wave(pin);
                 let low = p.hsi_pulse_low(pin);
-                let source = if plant_pins >> pin & 1 == 1 { "plant" } else { "input" };
+                let source = if st.feedback_pins() >> pin & 1 == 1 { "seed" } else if plant_pins >> pin & 1 == 1 { "plant" } else { "input" };
                 if low != 0 {
                     return map([
                         ("pin", pin.into()),
@@ -1901,7 +1919,9 @@ impl Session {
             ("hsi_pins", p.hsi_pins().into()),
             ("hsi_set", i.hsi.into()),
             ("owned_hsi", plant_pins.into()),
-            ("pip_rpm", (i.wave_hz[0] * 60.0 / i.pips_per_rev as f64).into()),
+            ("pip_rpm", if st.feedback_pins() & 1 != 0 && st.charge.as_ref().is_some_and(|p| p.feedback_active()) {
+                Value::Null // No fixed-rate PIP generator after handoff.
+            } else { (i.wave_hz[0] * 60.0 / i.pips_per_rev as f64).into() }),
             ("pips_per_rev", i.pips_per_rev.into()),
             ("waves", Value::List(waves)),
             ("wave_hz_set", i.wave_hz.to_vec().into()),
@@ -1939,6 +1959,7 @@ impl Session {
     }
 
     fn set_plant(&mut self, kind: PlantKind) -> Response {
+        check(kind == PlantKind::None || self.st().feedback_pins() == 0, || "detach charge feedback before attaching a plant".into())?;
         const HINT: &str = "; use set_ad, set_hsi, set_pip_rpm and set_hsi_wave instead";
         // Gate: CONSUMERS[bench] "session plant bench", CONSUMERS[engine] "session plant engine".
         let profile = match kind {
@@ -2348,6 +2369,8 @@ impl RoutineHost for Session {
         if applied.edge == Some(PowerEdge::On) {
             after_power(st);
             st.plant.power_on(&mut st.cpu);
+        } else if matches!(applied.edge, Some(PowerEdge::Off(_))) {
+            st.stop_feedback();
         }
         Ok(())
     }

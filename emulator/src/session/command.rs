@@ -267,6 +267,8 @@ pub enum Command {
     ChargePlant { profile: Option<String> },
     /// Optional engine/1 geometry and independent test-cell boundary conditions.
     ChargeEngine { engine: String, cell: String },
+    /// Transfer a matching pair of simulated timing inputs to shaft angle.
+    ChargeFeedback { crank: u8, sync: u8 },
     Charge,
     /// Change engine controls (and report the engine's state). Needs the engine plant.
     Engine(EngineSettings),
@@ -759,6 +761,10 @@ impl Command {
                 put("engine", engine.clone().into());
                 put("cell", cell.clone().into());
             }
+            Command::ChargeFeedback { crank, sync } => {
+                put("crank", (*crank).into());
+                put("sync", (*sync).into());
+            }
             Command::Charge => {}
             Command::PlantFiles { engine, vehicle } => {
                 if let Some(e) = engine {
@@ -1236,6 +1242,7 @@ impl Command {
             | Command::PlantFiles { .. }
             | Command::ChargePlant { .. }
             | Command::ChargeEngine { .. }
+            | Command::ChargeFeedback { .. }
             | Command::WriteRam { .. }
             | Command::PokeCal { .. }
             | Command::SetCal { .. }
@@ -1324,6 +1331,7 @@ impl Command {
             Command::PlantFiles { .. } => "plant_files",
             Command::ChargePlant { .. } => "charge_plant",
             Command::ChargeEngine { .. } => "charge_engine",
+            Command::ChargeFeedback { .. } => "charge_feedback",
             Command::Charge => "charge",
             Command::Engine(_) => "engine",
             Command::Read { .. } => "read",

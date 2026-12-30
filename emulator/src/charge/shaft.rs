@@ -1,4 +1,4 @@
-//! Open-loop, even-fire, four-stroke dynamometer projection. Work is
+//! Even-fire, four-stroke dynamometer projection. Work is
 //! distributed over a sector, not delivered as an impulse at a RAM write.
 use super::cell::Cell;
 use super::{field, ChargeError, ChargePlant, CycleStatus, Fill};
@@ -30,7 +30,7 @@ impl Drive {
         })
     }
 
-    fn sector(&self) -> f64 { 4.0 * PI / self.order.len() as f64 }
+    pub(super) fn sector(&self) -> f64 { 4.0 * PI / self.order.len() as f64 }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +76,16 @@ pub(super) struct Rotor {
 }
 
 impl Rotor {
+    /// The elapsed time from the experiment origin to a given offset in
+    /// this sector. None if motion terminates before the requested angle.
+    pub(super) fn crossing(&self, d: &Drive, fraction: f64) -> Option<f64> {
+        let delta = fraction * d.sector();
+        let alpha = (self.torque - d.load) / d.inertia;
+        let w2 = self.omega * self.omega + 2.0 * alpha * delta;
+        if !(0.0..d.limit * d.limit).contains(&w2) { return None }
+        Some(self.start_s + 2.0 * delta / (self.omega + w2.sqrt()))
+    }
+
     fn new(cell: &Cell, d: &Drive, f: Fill) -> Self {
         let omega = f.rpm * PI / 30.0;
         let mut r = Self {

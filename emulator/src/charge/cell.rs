@@ -97,6 +97,7 @@ impl Cell {
 impl ChargePlant {
     /// Validate both documents before replacing an existing model.
     pub fn set_engine(&mut self, engine: &str, cell: &str) -> Result<(), ChargeError> {
+        if self.feedback.is_some() { return Err(ChargeError::Mismatch("detach feedback before changing engine")) }
         self.engine = Some(Arc::new(Cell::parse(&self.profile, engine, cell)?));
         self.rotor = None;
         Ok(())

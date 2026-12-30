@@ -10,6 +10,7 @@ use std::fmt;
 use std::sync::Arc;
 
 mod cell;
+mod feedback;
 mod shaft;
 pub use cell::{ChargeCycle, CycleStatus};
 pub use shaft::{ShaftReading, ShaftStatus};
@@ -151,7 +152,8 @@ impl ChargeProfile {
         }
         if cpu.bus.peek_at(self.count_at) != self.cylinders { return Err(Mismatch("cylinder count")) }
         if self.reference(cpu) == 0 { return Err(Mismatch("nonzero reference")) }
-        Ok(ChargePlant { profile: Arc::new(self), last: None, publications: 0, rejected: 0, engine: None, rotor: None })
+        Ok(ChargePlant { profile: Arc::new(self), last: None, publications: 0, rejected: 0,
+            engine: None, rotor: None, feedback: None })
     }
 }
 
@@ -176,6 +178,7 @@ pub struct ChargePlant {
     profile: Arc<ChargeProfile>,
     engine: Option<Arc<cell::Cell>>,
     rotor: Option<shaft::Rotor>,
+    feedback: Option<feedback::Link>,
     last: Option<Fill>,
     publications: u64,
     rejected: u64,

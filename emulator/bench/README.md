@@ -565,10 +565,10 @@ Reads the inputs back: what you set, and what the module sees now. It takes no f
 | `ad` | the 16 A/D inputs as the module sees them (the plant's values on channels it drives) |
 | `ad_set` | the 16 values you set |
 | `converter` | On 8065, `requested` (32 words, null if unset), `seen` (32 fault-adjusted words) and `owned` (engine channel mask). Null on 8061. |
-| `owned_ad`, `owned_hsi` | channels and pins the plant drives (bit n = n) |
+| `owned_ad`, `owned_hsi` | channels and pins the plant drives, including HSI reservations for charge feedback (bit n = n) |
 | `hsi_pins`, `hsi_set` | the HSI pin levels now, and the levels you set |
-| `pip_rpm`, `pips_per_rev` | the PIP wave you set, as RPM |
-| `waves` | Each active pin reports `pin`, `hz`, `source` (input or plant) and either `half_period_states` for equal widths or `high_states` and `low_states` for unequal widths. |
+| `pip_rpm`, `pips_per_rev` | the PIP wave you set, as RPM; `pip_rpm` is null when shaft angle has taken over HSI0 |
+| `waves` | Each fixed-rate generator reports `pin`, `hz`, `source` (input, plant or seed) and either `half_period_states` for equal widths or `high_states` and `low_states` for unequal widths. |
 | `wave_hz_set` | the 8 frequencies you set (0 = off) |
 | `input_ports` | `[{"addr","value"}]`: external input ports the plant drives |
 
@@ -621,7 +621,7 @@ drive.
 ### charge_plant and charge
 
 Attach a four-stroke cylinder-air model to an 8065 session. This is separate
-from `plant`: it requires no ledger, does not drive pins and does not replace
+from `plant`: it requires no ledger, drives no pins by default and does not replace
 the ledger engine's induction, torque or starter. It uses the selected charge
 published by the running ROM. It never estimates mass from displacement, VE,
 a fixed reference or the upstream meter.
@@ -708,7 +708,7 @@ The optional `[shaft]` section requires `src`, combined inertia
 boundary `max_rpm`. Both inputs and resulting motion are simulated. The first
 positive-speed publication after attachment seeds the shaft. After that,
 `fill.rpm` remains the controller estimate, while `shaft.rpm` follows
-mechanical work. No speed or phase is fed back to the controller.
+mechanical work. No speed or phase is fed back unless explicitly armed.
 
 Each sector spans 720 degrees divided by cylinder count. At the sector
 start the model latches the most recent accepted air mass, evaluates the
@@ -725,6 +725,39 @@ current sector. Missing configuration returns null; `waiting` precedes
 motion. A stall, the projection boundary, signal loss, stale data or
 invalid math ends the experiment without automatic re-seeding. A reset
 clears the trajectory. Snapshots include the partial sector.
+
+### charge_feedback
+
+Optional timing experiment, not a starter or an actuator model. Attach
+`charge_plant` and `charge_engine` with a shaft. Use a powered, unedited
+image and `plant` set to `none`. Before the first positive-speed publication,
+start two independent HSI generators. For N cylinders (at least three),
+use one square-wave period per sector and a second wave high for N−1
+periods and low for one. Choose two distinct, uncontested pins from 0 to 7.
+For example, the [FB6 diagnostic pair](../../research/09-calibrations/ODAL1FA-observations.md#simulated-timing-feedback)
+at 9 million states/s and eight cylinders:
+
+```jsonl
+{"cmd":"set_pip_rpm","rpm":1200,"pips_per_rev":4}
+{"cmd":"set_hsi_pulse","pin":6,"high_states":787500,"low_states":112500}
+{"cmd":"charge_feedback","crank":0,"sync":6}
+```
+
+`charge.feedback_pins` is the reserved bit mask. The two fixed waves have
+source `seed` until a rotating fill starts the shaft. Then `feedback_active`
+becomes true: existing pin levels and remaining fractions of a sector carry
+over, and the generators disappear from `inputs.waves`. The model solves
+the next angular crossings from sector speed and acceleration, rounding
+up to machine states. It schedules only through the current sector and
+the last fresh state. `fill.rpm` still comes from the image, not the rotor.
+
+A terminal shaft state cancels future edges but retains ownership and
+the handoff flag. Check `shaft.status` for motion. Wave changes on reserved
+pins, a second engine and a conventional plant are refused. Detach with
+`{"cmd":"charge_plant"}` to restore the saved input settings. Power loss,
+reset and watchdog reset disarm feedback; re-arm explicitly after restart.
+Snapshots preserve pending edges and the handoff. The pin roles are
+simulation inputs, not identified physical sensors.
 
 ### engine
 
