@@ -167,8 +167,10 @@ pub struct Inputs {
     pub ad: [u16; 16],
     /// HSI pin levels (bit n = HSIn, 1 = high). Pins a generator or the plant drives ignore it.
     pub hsi: u8,
-    /// Square wave per HSI pin, Hz; 0 = off. Pin 0 is PIP (`set_pip_rpm`).
+    /// Frequency per HSI pin, Hz; 0 = off. Pin 0 is PIP (`set_pip_rpm`).
     pub wave_hz: [f64; 8],
+    /// Explicit (high, low) machine-state widths, instead of a square wave from Hz.
+    pub pulse_states: [Option<(u32, u32)>; 8],
     /// PIP pulses per revolution the last `set_pip_rpm` used (to show the PIP wave as RPM).
     pub pips_per_rev: u8,
     /// A/D channels the user set (`set_ad`), and whether the user set the HSI pins (`set_hsi`):
@@ -185,7 +187,7 @@ pub struct Inputs {
 impl Default for Inputs {
     fn default() -> Inputs {
         // The power-on values of `Periph` (A/D mid-scale, every pin high).
-        Inputs { ad: [0x200; 16], hsi: 0xFF, wave_hz: [0.0; 8], pips_per_rev: default_pips_per_rev(), ad_set: 0, hsi_set: false, ad_hold: None, sti_grounded: false }
+        Inputs { ad: [0x200; 16], hsi: 0xFF, wave_hz: [0.0; 8], pulse_states: [None; 8], pips_per_rev: default_pips_per_rev(), ad_set: 0, hsi_set: false, ad_hold: None, sti_grounded: false }
     }
 }
 
@@ -604,21 +606,22 @@ pub fn after_power(st: &mut Runtime) {
 }
 
 
-/// Pins driven by a square-wave generator or by the plant (their level entries do nothing).
+/// Pins driven by a wave generator or by the plant (their level entries do nothing).
 pub fn generator_pins(st: &Runtime) -> u8 {
     let p = &st.cpu.bus.periph;
     (0..8u8).filter(|&pin| p.hsi_square_wave(pin) != 0).fold(st.plant.owned_hsi(), |m, pin| m | 1 << pin)
 }
 
 /// Pushes the inputs into the machine, as the UI does: A/D values on channels the plant does not
-/// drive, the square waves (PIP and any other pin, and the bench's BP; retuned only when their
-/// rate changes), and the pin levels on pins no generator drives. The bench's IDM heartbeat and
+/// drive, the waves (PIP and any other pin, and the bench's BP; retuned only when their
+/// timing changes), and the pin levels on pins no generator drives. The bench's IDM heartbeat and
 /// rest-low lines are its own (`BenchPlant::owned_hsi`), so they are left to it. With unchanged
 /// inputs it changes nothing.
 pub fn apply_inputs(st: &mut Runtime) {
     let owned_ad = st.plant.owned_ad();
     let owned_hsi = st.plant.owned_hsi();
     let mut want_half = [0u64; 8];
+    let mut pulses = st.inputs.pulse_states;
     for (half, &hz) in want_half.iter_mut().zip(&st.inputs.wave_hz) {
         *half = wave_half_period(hz, st.cpu.states_per_second());
     }
@@ -627,6 +630,7 @@ pub fn apply_inputs(st: &mut Runtime) {
         _ => None,
     } {
         want_half[bp.hsi as usize] = bp.half_period_states;
+        pulses[bp.hsi as usize] = None;
     }
     let p = &mut st.cpu.bus.periph;
     p.ad_hold = st.inputs.ad_hold;
@@ -639,8 +643,16 @@ pub fn apply_inputs(st: &mut Runtime) {
         if owned_hsi >> pin & 1 == 1 {
             continue; // the plant runs this pin
         }
-        let half = want_half[pin as usize];
-        if p.hsi_square_wave(pin) != half {
+        let i = pin as usize;
+        if let Some((high, low)) = pulses[i] {
+            let stored_low = if high == low { 0 } else { u64::from(low) };
+            if p.hsi_square_wave(pin) != u64::from(high) || p.hsi_pulse_low(pin) != stored_low {
+                p.set_hsi_pulse_wave(pin, high.into(), low.into());
+            }
+            continue;
+        }
+        let half = want_half[i];
+        if p.hsi_square_wave(pin) != half || p.hsi_pulse_low(pin) != 0 {
             p.retune_hsi_square_wave(pin, half);
         }
     }
@@ -724,4 +736,3 @@ pub fn sto_edge_bit(line: Pin) -> u8 {
         _ => 0,
     }
 }
-

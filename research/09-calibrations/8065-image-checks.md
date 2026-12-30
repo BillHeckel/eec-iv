@@ -52,6 +52,8 @@ word. The instruction limit is a safety bound, not the observation point.
 Use the selector, register and value in the corresponding row for the other
 loads. These are reset observations only, not validation of engine operation.
 
+For R6, see [ODAL1FA input, charge and monitor checks](ODAL1FA-observations.md).
+
 ## Timer consumers and nominal rates
 
 **FACT (T1 through T6).** Using the same numbering as R1 through R6, each

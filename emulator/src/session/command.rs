@@ -251,6 +251,8 @@ pub enum Command {
     SetPipRpm { rpm: f64, pips_per_rev: Option<u8> },
     /// A square wave of `hz` on HSI pin `pin` (0 turns it off).
     SetHsiWave { pin: u8, hz: f64 },
+    /// A pulse train with explicit durations in machine states, on a free input.
+    SetHsiPulse { pin: u8, high_states: u32, low_states: u32 },
     /// The inputs as set and as the module sees them.
     Inputs,
     /// The module's recent outputs: the last `last` LSO changes and HSO commands.
@@ -727,6 +729,11 @@ impl Command {
                 put("pin", (*pin).into());
                 put("hz", Value::Num(*hz));
             }
+            Command::SetHsiPulse { pin, high_states, low_states } => {
+                put("pin", (*pin).into());
+                put("high_states", (*high_states).into());
+                put("low_states", (*low_states).into());
+            }
             Command::Outputs { last } => {
                 if let Some(n) = last {
                     put("last", (*n).into());
@@ -1201,6 +1208,7 @@ impl Command {
             | Command::Scan { .. }
             | Command::SetPipRpm { .. }
             | Command::SetHsiWave { .. }
+            | Command::SetHsiPulse { .. }
             | Command::Plant(_)
             | Command::PlantFiles { .. }
             | Command::WriteRam { .. }
@@ -1283,6 +1291,7 @@ impl Command {
             Command::FaultTargets => "fault_targets",
             Command::SetPipRpm { .. } => "set_pip_rpm",
             Command::SetHsiWave { .. } => "set_hsi_wave",
+            Command::SetHsiPulse { .. } => "set_hsi_pulse",
             Command::Inputs => "inputs",
             Command::Outputs { .. } => "outputs",
             Command::Plant(_) => "plant",

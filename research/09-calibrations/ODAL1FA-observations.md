@@ -1,0 +1,110 @@
+# ODAL1FA: input, charge and monitor checks
+
+Scope: [R6 only](8065-image-checks.md#reset-observations), calibration
+`968d52029ac206e0`. All addresses and register names are hexadecimal;
+arithmetic and counts are decimal unless marked otherwise. These are
+unmodified-image simulations without a ledger or plant. The [9,000,000
+states/s model](8065-image-checks.md#timer-consumers-and-nominal-rates) is
+an inference. No pin assignment, physical speed, air-mass unit, shift
+quality, emissions result or completed monitor follows from these runs.
+
+## Reproducing the input conditions
+
+**FACT (P0 to P7).** Use a fresh load for each condition. P0 and P1
+have no stimulus and run for 2 million and 10 million instructions
+respectively. P2 to P4 introduce two generators after 200000 instructions,
+then run another 9800000. P5 to P7 repeat those three runs with HSI0 alone.
+The limits here are **only** for comparison with previous emulator runs.
+For the actual data flow below, stop on instructions and writes instead.
+
+Example P3, using [eec-bench](../../emulator/bench/README.md#set_hsi_pulse)
+with `--no-ledgers` and a local image without an adjacent ledger:
+
+```jsonl
+{"cmd":"load","path":"compact.bin","bank_map":[0,1,9,8],"short_bank":1,"states_per_second":9000000}
+{"cmd":"run","instructions":200000}
+{"cmd":"set_pip_rpm","rpm":1200,"pips_per_rev":4}
+{"cmd":"set_hsi_pulse","pin":6,"high_states":787500,"low_states":112500}
+{"cmd":"inputs"}
+{"cmd":"run","instructions":9800000}
+{"cmd":"info"}
+```
+
+| Paired run | HSI0 setting (RPM) | HSI0 half period (states) | HSI6 high / low (states) | HSI0-only control |
+|---|---:|---:|---:|---|
+| P2 | 240 | 281250 | 3937500 / 562500 | P5 |
+| P3 | 1200 | 56250 | 787500 / 112500 | P6 |
+| P4 | 3000 | 22500 | 315000 / 45000 | P7 |
+
+P0 through P4 each reproduced the final banked PC and state count of
+the corresponding reference run (00000 through 00004, observer on
+[46409bf](https://github.com/matt-gribben/eec-iv/commit/46409bf1bdde8904061780a17e1556e27592a903)).
+The HSI0-only controls differed in both measures from their paired runs
+at all three settings. The earlier shorthand “PIP” included a second
+signal. This is not evidence of identical intermediate execution or of
+which physical sensor, if any, matches HSI6.
+
+## From a changing raw word to selected charge
+
+**FACT (F2 to F4).** Repeat the P2 to P4 stimuli, observing the first
+12 passes each through 0:5040, 0:506C, 0:5071, 0:50AB and 0:50E1, then
+the two-byte write to 10BA by 0:50E1. Distinguish these writes from
+initialization by 8:246D and 8:21BE. Start after the store at 0:503C;
+the base here is the **new** 0302, not the prior 10BA.
+
+1. At 0:5040 sample 0302, 0304, 10B2, 10B6, 10BA, 1352 and 0756.
+   The target at 0750 is twice 0304 less 10B2, limited to 0 through
+   65535. Its store is at 0:5059.
+2. Start at 0302 and move toward the target twice, using the same
+   gain from 0756. At each step, let `d` be the absolute gap. If
+   `d <= 1`, do nothing. Otherwise move by
+   `max(1, floor(d * gain / 65536))` in the direction of the target.
+   Compare R50 at 0:506C and 0:5071. The second result goes to 074E.
+3. Compare R48 before the 0:50AB store with 0752 after it. All 36
+   samples took the second result. **Static alternatives:** 0302 above
+   1352 keeps 0302. Otherwise a second result below prior 10BA while
+   10B2 exceeds 10B6 keeps prior 10BA. Otherwise the result is capped
+   at 1352. The 36 samples do not validate these exceptions.
+4. Verify the selected value before and after 0:50E1. R96 bit 7
+   selects 075C (20 samples). Otherwise RAA bit 0 selects 075A
+   (eight). Otherwise the stock selectors at 1:43E6 and 1:335E are
+   both 01, selecting 0752 (eight). 0752 alone is not the final signal.
+
+**FACT (Q2 to Q4).** Independent stops at 0:50B5, 0:50BB and 0:50DC
+respectively, three observations each, followed by write watches on
+10BA, confirmed each source. For example the first normal Q4 update
+started at 3991 with target zero and gain 4541. The two steps produced
+3715 and 3458; the published word was 3458. On the first alternate Q3
+update 0752 was 4897 but the published word was 6059.
+
+### Normalization is downstream
+
+**FACT (N3 and N4).** In separate fresh P3 and P4 conditions, break at
+9:B27D then 9:B287, or at 8:80D5 then 8:80DF. Compare the pre-divide
+pair R42:R40 or R26:R24 with the charge read at 9:B274 or 8:80CC
+respectively. Each dividend was the current 10BA times 32768. The
+word at 1:2DEA was 7646. All four quotient and remainder pairs matched
+unsigned integer division. The sites sampled different updates.
+
+**Static boundary.** The result is `min(65535, floor(charge * 32768 / 7646))`.
+An input of 7646 gives 32768. The first overflowing input is 15292;
+the overflow branches at 9:B282 and 8:80DA substitute 65535. No live
+overflow was observed in these four checks. The divisor is not a fill
+sample. **UNKNOWN:** physical mass per count and the full upstream
+derivation of the base, history, gains and alternate sources.
+
+## Monitor and transmission limits
+
+**FACT (M0).** From reset without generators, the two 0:C02B stops
+had R26 offsets 0 and 2 and R46 equal to 01CD hex. These are initial
+selected-point writes, not proof of later oxygen feedback. At 0:22B6
+the two fuel-monitor indices were present but bit 4 of BD was clear.
+The word 173E was zero at both sampled 0:2332 stops (minimum 15).
+At 0:7328 the byte 045C was zero, not 3D hex. At both 0:994D stops
+the directory pointer was 1:9980; the transmission path reached
+8:DD2F. Reaching it does not establish a gear change or adaptation.
+
+**FACT (G1, G3, G4).** Repeated P1, P3 and P4 with breakpoints at
+0:22B9, 0:7331, 8:E130 and 9:6BF2. None stopped before the specified
+endpoint. This bounds the negative result to those inputs. It does
+not establish missing code, completed readiness or a vehicle fault.

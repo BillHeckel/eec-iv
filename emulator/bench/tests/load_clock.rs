@@ -20,6 +20,13 @@ fn compact_clock_replays_without_a_ledger() {
         req["states_per_second"] = invalid;
         assert!(parse_command(&req, &base).is_err());
     }
+    let mut pulse = json!({"cmd":"set_hsi_pulse","pin":4,"high_states":750,"low_states":250});
+    let applied = handle_line(&mut s, &pulse.to_string(), &base).unwrap();
+    assert_eq!(applied["hz"], 6250.0);
+    for invalid in [json!(0), json!(-1), json!(8.5), json!(4294967296u64)] {
+        pulse["low_states"] = invalid;
+        assert!(parse_command(&pulse, &base).is_err());
+    }
     let run = handle_line(&mut s, r#"{"cmd":"run","instructions":100}"#, &base).unwrap();
     assert_eq!(run["instructions"], 100);
     let log = handle_line(&mut s, r#"{"cmd":"log"}"#, &base).unwrap();
@@ -36,4 +43,7 @@ fn compact_clock_replays_without_a_ledger() {
     let info = r#"{"cmd":"info"}"#;
     assert_eq!(handle_line(&mut fresh, info, &base), handle_line(&mut s, info, &base));
     assert_eq!(fresh.current_image(), s.current_image());
+    let inputs = r#"{"cmd":"inputs"}"#;
+    assert_eq!(handle_line(&mut fresh, inputs, &base), handle_line(&mut s, inputs, &base));
+    assert_eq!(fresh.cpu().unwrap().bus.periph.hsi_pulse_low(4), 250);
 }

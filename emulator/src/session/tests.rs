@@ -182,6 +182,61 @@ fn square_waves_and_the_inputs_readback() {
     assert_eq!(s.cpu().unwrap().bus.periph.hsi_square_wave(6), 0);
 }
 
+#[test]
+fn input_pulse_edges_readback_and_replacement() {
+    let mut s = loaded();
+    let pulse = Command::SetHsiPulse { pin: 3, high_states: 750, low_states: 250 };
+    s.execute(pulse.clone()).unwrap();
+    let i = s.execute(Command::Inputs).unwrap();
+    let wave = &i.get("waves").unwrap().as_list().unwrap()[0];
+    assert_eq!(wave.get("hz"), Some(&Value::Num(5000.0)));
+    assert_eq!(wave.get("high_states"), Some(&Value::Int(750)));
+    assert_eq!(wave.get("low_states"), Some(&Value::Int(250)));
+    assert!(wave.get("half_period_states").is_none());
+    let advance = |s: &mut Session, states, high| {
+        let p = &mut s.cpu_mut().unwrap().bus.periph;
+        p.tick_io(states);
+        assert_eq!(p.hsi_pins() & 8 != 0, high);
+    };
+    advance(&mut s, 749, true);
+    s.execute(Command::SetAd { channel: 2, counts: 700 }).unwrap();
+    s.execute(pulse).unwrap(); // no phase restart
+    advance(&mut s, 1, false);
+    advance(&mut s, 249, false);
+    advance(&mut s, 1, true);
+    s.execute(Command::Reset).unwrap();
+    advance(&mut s, 750, false);
+    advance(&mut s, 250, true);
+    // Even matching high times must clear the old low duration.
+    s.execute(Command::SetHsiWave { pin: 3, hz: 5_000_000.0 / 1500.0 }).unwrap();
+    assert_eq!(s.cpu().unwrap().bus.periph.hsi_pulse_low(3), 0);
+    advance(&mut s, 750, false);
+    advance(&mut s, 749, false);
+    advance(&mut s, 1, true);
+    s.execute(Command::SetHsiPulse { pin: 0, high_states: 600, low_states: 400 }).unwrap();
+    s.execute(Command::SetPipRpm { rpm: 0.0, pips_per_rev: Some(2) }).unwrap();
+    assert_eq!(s.cpu().unwrap().bus.periph.hsi_square_wave(0), 0);
+    assert_eq!(s.cpu().unwrap().bus.periph.hsi_pulse_low(0), 0);
+}
+
+#[test]
+fn input_pulse_bounds_use_the_loaded_clock_and_do_not_mutate_on_error() {
+    let mut s = Session::new();
+    s.execute(Command::LoadAtRate { path: "fixture".into(), image: synthetic(), layout: None, states_per_second: 6_000_000 }).unwrap();
+    let pulse = |pin, high_states, low_states| Command::SetHsiPulse { pin, high_states, low_states };
+    s.execute(pulse(1, 450, 150)).unwrap();
+    let inputs = s.execute(Command::Inputs).unwrap();
+    let log = s.log().to_vec();
+    for bad in [pulse(8, 450, 150), pulse(1, 0, 600), pulse(1, 600, 0), pulse(1, 450, 149)] {
+        assert!(s.execute(bad).is_err());
+        assert_eq!(s.execute(Command::Inputs).unwrap(), inputs);
+        assert_eq!(s.log(), log);
+    }
+    s.execute(pulse(1, u32::MAX, u32::MAX)).unwrap();
+    assert_eq!(s.cpu().unwrap().bus.periph.hsi_square_wave(1), u64::from(u32::MAX));
+    assert_eq!(s.cpu().unwrap().bus.periph.hsi_pulse_low(1), 0);
+}
+
 /// The command log: state-changing commands that succeeded, in order, as requests; a load
 /// starts it again.
 #[test]

@@ -113,7 +113,7 @@ log: rerun the log to reproduce it (see "Command log and replay").
 - **The image and edits.** The loaded file is never modified. `poke_cal` changes ROM bytes in the
   emulator and records each change (old and new bytes) so it can be listed and undone. A `reset`
   rebuilds the machine from the file and re-applies the edits.
-- **Inputs.** `set_ad`, `set_hsi`, `set_pip_rpm` and `set_hsi_wave` set what the module's pins
+- **Inputs.** `set_ad`, `set_hsi`, `set_pip_rpm`, `set_hsi_wave` and `set_hsi_pulse` set what the module's pins
   see, and `inputs` reads them back. They survive `reset` and `key_cycle`.
 - **Outputs.** The session keeps the most recent 16,384 LSO port changes and 16,384 HSO commands
   (since the last load, reset or key cycle). `outputs` returns them, so a strategy with no engine
@@ -487,7 +487,7 @@ on any strategy. With the engine plant, PIP comes from the engine instead and th
 | Response field | Meaning |
 |---|---|
 | `hz` | the PIP frequency: rpm / 60 × pips_per_rev |
-| `half_period_states` | half a period in machine states (5,000,000 per second) |
+| `half_period_states` | half a period in machine states (see `info.states_per_second`) |
 
 ```json
 {"cmd":"set_pip_rpm","rpm":800}
@@ -499,9 +499,8 @@ on any strategy. With the engine plant, PIP comes from the engine instead and th
 Runs a square wave on any HSI pin, for sensors that pulse (vehicle speed, a second crank or cam
 signal). 0 turns it off. A pin the plant drives is refused. `set_pip_rpm` is the same thing on
 pin 0, given as RPM. Each edge toggles the pin, starting from its level when the wave starts,
-and the first edge comes half a period later. The duty cycle is always 50 %, and the phase
-relative to other waves cannot be set (so a narrow signature pulse or a cam signal locked to
-PIP needs the engine plant).
+and the first edge comes half a period later. For a different duty cycle use
+`set_hsi_pulse`. Neither generator phase-locks a signal to a changing engine speed.
 
 | Field | |
 |---|---|
@@ -512,6 +511,25 @@ PIP needs the engine plant).
 {"cmd":"set_hsi_wave","pin":5,"hz":20}
 {"ok":true,"cmd":"set_hsi_wave","pin":5,"hz":20.0,"half_period_states":125000}
 ```
+
+### set_hsi_pulse
+
+Set a periodic signal on an HSI pin (0 to 7) the plant does not drive. Both
+`high_states` and `low_states` are positive integers up to 4294967295.
+The frequency is the active machine rate divided by their sum, at most 10000 Hz.
+With the pin initially high the first edge is falling after `high_states`.
+An initially low pin also toggles first after `high_states`; subsequent intervals
+follow the new level. No initial level is forced. Changing the durations starts
+a new train; reapplying identical timings leaves the next edge alone.
+
+```json
+{"cmd":"set_hsi_pulse","pin":4,"high_states":75000,"low_states":25000}
+{"ok":true,"cmd":"set_hsi_pulse","pin":4,"hz":50.0,"high_states":75000,"low_states":25000}
+```
+
+The example assumes 5000000 states/s. Reset reapplies the widths. Use
+`set_hsi_wave` on the same pin to replace the train with a square wave or
+stop it (`hz: 0`). A new PIP command replaces any pulse train on HSI0.
 
 ### inputs
 
@@ -525,7 +543,7 @@ Reads the inputs back: what you set, and what the module sees now. It takes no f
 | `owned_ad`, `owned_hsi` | channels and pins the plant drives (bit n = n) |
 | `hsi_pins`, `hsi_set` | the HSI pin levels now, and the levels you set |
 | `pip_rpm`, `pips_per_rev` | the PIP wave you set, as RPM |
-| `waves` | `[{"pin","hz","half_period_states","source"}]` for every pin with a square wave; `source` is `"input"` or `"plant"` |
+| `waves` | Each active pin reports `pin`, `hz`, `source` (input or plant) and either `half_period_states` for equal widths or `high_states` and `low_states` for unequal widths. |
 | `wave_hz_set` | the 8 frequencies you set (0 = off) |
 | `input_ports` | `[{"addr","value"}]`: external input ports the plant drives |
 
@@ -1285,7 +1303,7 @@ The definition loop as commands (`src/census.rs`, `docs/plans/analysis-workbench
 | Request | Fields | Returns |
 |---|---|---|
 | `census` | `wiring`, `conditions` (default all of the plant's), `plant` (`bench`, `engine` or `both`; default `bench`), `heat` (default false) | `strategy`, `plant`, `heat_bytes` (with `heat`: bytes the conditions read), `conditions`, `read`, `gated`, `gated_unknown_address`, `rules` (`rule`, `stub`, `matches`, `mismatches`, `used`), `rows` (`addr`, `kind`, `dims`, `entry`, `read`, `conditions`, `returns`, `stubs`, `region` such as `Rf4+0x1E6`, `count`, `stores`, `call_sites`, `reason`), and `tsv`: the rows in the hand-made census.tsv columns plus `call_sites` (`hint` and `batch` left empty for the author) |
-| `probe` | `change` (requests: `poke_cal`, `set_ad`, `set_hsi`, `set_pip_rpm`, `set_hsi_wave`, `write_ram`, `engine`), `watch` (expressions), `seconds` (default 2) | `watch`: `expr`, `base`, `changed`, `delta` |
+| `probe` | `change` (requests: `poke_cal`, `set_ad`, `set_hsi`, `set_pip_rpm`, `set_hsi_wave`, `set_hsi_pulse`, `write_ram`, `engine`), `watch` (expressions), `seconds` (default 2) | `watch`: `expr`, `base`, `changed`, `delta` |
 | `sweep` | `channel`, `from`, `to` (counts), `steps` (default 8), `watch`, `seconds` per step (default 1) | `counts`, `fits`: `expr`, `values`, `slope`, `intercept`, `max_residual` |
 | `axis` | `addr` (a table read since the load; `bank:addr` on an 8065) | `rows`, `cols`, `axes`: `axis` (`row`, `column`), `normaliser`, `entry`, `candidates`, `ambiguous`, `y_per_index`, `position`, `normaliser_now`, `breakpoints_raw`, `breakpoints` (in the curve's units) |
 
@@ -1818,6 +1836,6 @@ session, load the image again: a `load` reads the ledger beside the image first 
 | `table_cells` | 64 × 64 |
 | snapshots | 64 |
 | routine | 3600 emulated seconds (default 1200); 100,000 steps after `repeat` |
-| square waves | 10,000 Hz; 50 % duty; phase not settable |
+| HSI generators | 10,000 Hz; square waves or explicit high/low widths; phase not settable |
 | output history | the last 16,384 LSO changes and 16,384 HSO commands |
 | command log | 100,000 commands |

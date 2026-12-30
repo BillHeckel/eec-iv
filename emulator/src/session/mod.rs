@@ -710,6 +710,7 @@ impl Session {
             Command::Scan { request, max_s } => self.scan_cmd(request, max_s),
             Command::SetPipRpm { rpm, pips_per_rev } => self.set_pip_rpm(rpm, pips_per_rev),
             Command::SetHsiWave { pin, hz } => self.set_hsi_wave(pin, hz),
+            Command::SetHsiPulse { pin, high_states, low_states } => self.set_hsi_pulse(pin, high_states, low_states),
             Command::Inputs => Ok(self.inputs()),
             Command::Outputs { last } => self.outputs(last),
             Command::Plant(kind) => self.set_plant(kind),
@@ -1735,6 +1736,7 @@ impl Session {
         // Below 1 RPM the wave is off, as before pips_per_rev existed.
         let hz = if rpm < 1.0 { 0.0 } else { rpm / 60.0 * ppr as f64 };
         st.inputs.wave_hz[0] = hz;
+        st.inputs.pulse_states[0] = None;
         st.inputs.pips_per_rev = ppr;
         apply_inputs(st);
         Ok(map([("rpm", rpm.into()), ("pips_per_rev", ppr.into()), ("hz", hz.into()), ("half_period_states", wave_half_period(hz, sps).into())]))
@@ -1746,9 +1748,23 @@ impl Session {
         let st = self.st_mut();
         check(st.plant.driven_hsi() >> pin & 1 == 0, || format!("the plant drives HSI{pin}; choose the plant none first"))?;
         st.inputs.wave_hz[pin as usize] = hz;
+        st.inputs.pulse_states[pin as usize] = None;
         apply_inputs(st);
         let half = st.cpu.bus.periph.hsi_square_wave(pin);
         Ok(map([("pin", pin.into()), ("hz", hz.into()), ("half_period_states", half.into())]))
+    }
+
+    fn set_hsi_pulse(&mut self, pin: u8, high: u32, low: u32) -> Response {
+        check(pin < 8, || "pin must be 0-7 (HSI0-HSI7)".into())?;
+        check(high > 0 && low > 0, || "high_states and low_states must both be positive".into())?;
+        let st = self.st_mut();
+        let hz = st.cpu.states_per_second() as f64 / (f64::from(high) + f64::from(low));
+        check(hz <= MAX_WAVE_HZ, || format!("pulse frequency exceeds {MAX_WAVE_HZ} Hz"))?;
+        check(st.plant.driven_hsi() >> pin & 1 == 0, || format!("the plant drives HSI{pin}; choose the plant none first"))?;
+        st.inputs.wave_hz[pin as usize] = hz;
+        st.inputs.pulse_states[pin as usize] = Some((high, low));
+        apply_inputs(st);
+        Ok(map([("pin", pin.into()), ("hz", hz.into()), ("high_states", high.into()), ("low_states", low.into())]))
     }
 
     fn inputs(&self) -> Value {
@@ -1759,11 +1775,22 @@ impl Session {
             .filter(|&pin| p.hsi_square_wave(pin) != 0)
             .map(|pin| {
                 let half = p.hsi_square_wave(pin);
+                let low = p.hsi_pulse_low(pin);
+                let source = if plant_pins >> pin & 1 == 1 { "plant" } else { "input" };
+                if low != 0 {
+                    return map([
+                        ("pin", pin.into()),
+                        ("hz", (p.states_per_second as f64 / (half as f64 + low as f64)).into()),
+                        ("high_states", half.into()),
+                        ("low_states", low.into()),
+                        ("source", source.into()),
+                    ]);
+                }
                 map([
                     ("pin", pin.into()),
                     ("hz", (p.states_per_second as f64 / (2.0 * half as f64)).into()),
                     ("half_period_states", half.into()),
-                    ("source", if plant_pins >> pin & 1 == 1 { "plant" } else { "input" }.into()),
+                    ("source", source.into()),
                 ])
             })
             .collect();

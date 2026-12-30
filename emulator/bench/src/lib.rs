@@ -264,7 +264,16 @@ pub const COMMANDS: &[CommandSpec] = &[
         about: "A square wave on any HSI pin the plant does not drive.",
         fields: &[f("pin", "integer 0-7", Required, "HSI pin"), f("hz", "number 0-10000", Required, "frequency; 0 = off")],
     },
-    CommandSpec { name: "inputs", about: "The inputs as set and as the module sees them: A/D, HSI levels, square waves, input ports.", fields: &[] },
+    CommandSpec {
+        name: "set_hsi_pulse",
+        about: "A pulse train on an undriven HSI pin, up to 10000 Hz. Use set_hsi_wave with hz 0 to stop.",
+        fields: &[
+            f("pin", "integer 0-7", Required, "HSI pin"),
+            f("high_states", "integer 1-4294967295", Required, "high duration in machine states"),
+            f("low_states", "integer 1-4294967295", Required, "low duration in machine states"),
+        ],
+    },
+    CommandSpec { name: "inputs", about: "The inputs as set and as the module sees them: A/D, HSI levels, waves, input ports.", fields: &[] },
     CommandSpec {
         name: "outputs",
         about: "The module's recent outputs: LSO port changes and HSO commands, newest last.",
@@ -602,7 +611,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "probe",
         about: "An A/B experiment from the machine as it is: runs seconds as it is and again after the change commands, and gives each watch expression in both runs. The machine is left as it was.",
         fields: &[
-            f("change", "list of requests (poke_cal, set_ad, set_hsi, set_pip_rpm, set_hsi_wave, write_ram, engine)", Required, "applied to the second run only"),
+            f("change", "list of requests (poke_cal, set_ad, set_hsi, set_pip_rpm, set_hsi_wave, set_hsi_pulse, write_ram, engine)", Required, "applied to the second run only"),
             f("watch", "list of expressions", Required, "e.g. \"ram.saftot\""),
             f("seconds", "number, more than 0, at most 3600", Optional, "default 2"),
         ],
@@ -1376,6 +1385,11 @@ pub fn parse_command(request: &Json, base: &Path) -> Result<Command, String> {
         "set_lsi" => Command::SetLsi { model: a.req("lsi_model", |v| v.as_str().ok_or_else(|| "a string".to_string()).and_then(|s| LsiModel::parse(s).map_err(|e| e.to_string())))? },
         "set_pip_rpm" => Command::SetPipRpm { rpm: a.req("rpm", num)?, pips_per_rev: a.opt("pips_per_rev", |v| ranged(v, 1, 16))? },
         "set_hsi_wave" => Command::SetHsiWave { pin: a.req("pin", |v| ranged(v, 0, 7))?, hz: a.req("hz", num)? },
+        "set_hsi_pulse" => Command::SetHsiPulse {
+            pin: a.req("pin", |v| ranged(v, 0, 7))?,
+            high_states: a.req("high_states", |v| ranged(v, 1, u32::MAX.into()))?,
+            low_states: a.req("low_states", |v| ranged(v, 1, u32::MAX.into()))?,
+        },
         "inputs" => Command::Inputs,
         "outputs" => Command::Outputs { last: a.opt("last", usizev)? },
         "plant" => Command::Plant(a.req("plant", plant)?),
