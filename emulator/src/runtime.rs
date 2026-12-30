@@ -260,6 +260,8 @@ pub struct StoTrack {
 pub struct Runtime {
     pub cpu: Cpu,
     pub plant: Plant,
+    /// Optional cylinder-air model. Does not claim or drive any input pins.
+    pub charge: Option<Box<crate::charge::ChargePlant>>,
     pub cursor: TableCursor,
     pub inputs: Inputs,
     pub sto: StoTrack,
@@ -527,7 +529,16 @@ impl Runtime {
                 power::slot(&mut st.cpu, &mut st.plant, &mut st.power, Some(&mut sampler), |cpu| {
                     cursor.observe(cpu);
                     hook.exec(cpu);
-                    cpu.step()
+                    let publish = st.charge.as_ref().is_some_and(|p| p.at_writer(cpu));
+                    let event = cpu.step();
+                    if let Some(p) = st.charge.as_mut() {
+                        match event {
+                            Event::None if publish => p.published(cpu),
+                            Event::WatchdogReset => p.restart(),
+                            _ => {}
+                        }
+                    }
+                    event
                 })
             };
             if !st.pats_hold.is_empty() && st.power.module_on() {
@@ -600,6 +611,9 @@ impl Runtime {
 /// restart, inputs re-apply.
 pub fn after_power(st: &mut Runtime) {
     st.power_ons += 1;
+    if let Some(p) = st.charge.as_mut() {
+        p.restart();
+    }
     let p = &mut st.cpu.bus.periph;
     p.clear_lso_log();
     p.hso_log.clear();

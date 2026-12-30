@@ -618,6 +618,51 @@ drive.
 {"ok":true,"cmd":"plant","plant":"engine","owned_ad":8191,"owned_hsi":197}
 ```
 
+### charge_plant and charge
+
+Attach a four-stroke cylinder-air model to an 8065 session. This is separate
+from `plant`: it requires no ledger, does not drive pins and does not replace
+the ledger engine's induction, torque or starter. It uses the selected charge
+published by the running ROM. It never estimates mass from displacement, VE,
+a fixed reference or the upstream meter.
+
+Send `{"cmd":"charge_plant","profile":"..."}` with the actual TOML text
+(16 KiB maximum). With no profile the command detaches. The logged command
+includes the text, not a path. A snapshot retains the model and sample; reset
+clears its history; a new image detaches it. Use `{"cmd":"charge"}` to read
+without advancing time. A null fill means no accepted current publication.
+The last accepted sample is timestamped in machine states, not extrapolated.
+
+For a local [ODAL1FA profile](../../research/09-calibrations/ODAL1FA/charge.toml),
+from `emulator/` with `ROM` set to the matching compact image:
+
+```sh
+{
+  jq -nc --arg rom "$ROM" '{cmd:"load",path:$rom,bank_map:[0,1,9,8],short_bank:1,states_per_second:9000000}'
+  jq -nc --rawfile profile ../research/09-calibrations/ODAL1FA/charge.toml '{cmd:"charge_plant",profile:$profile}'
+  echo '{"cmd":"charge"}'
+} | target/release/eec-bench --no-ledgers
+```
+
+This intentionally ends before the first sample. For a diagnostic experiment
+continue the same session with [V6](../../research/09-calibrations/8065-charge-scale.md#what-the-strategy-actually-selected)
+and request `charge` after each completed store, not at its breakpoint.
+
+- Profiles specify the session's strategy and calibration identities, clock,
+  cylinder-count byte, writer and following PC, selected word, speed word and
+  scale, counts per pound and normalization divisor address. Use canonical
+  banked ROM addresses and aligned common RAM words. The first set flag bit in
+  `sources` wins; the last source must be unconditional.
+- A completed writer counts even if the word is unchanged. The model compares
+  the resulting RAM word with the selected source. A mismatched source,
+  cylinder count, zero divisor or unexpected fall-through increments
+  `rejected` and clears the sample. Use an unedited load; any profile for a
+  different build needs independent evidence.
+- `load_q15` is the unsigned floor of raw × 32768 / reference, limited to
+  65535. Only the ratio saturates. `grams_inferred` is mass per induction.
+  `cyl_air_kgh_inferred` is the equivalent flow at the sampled speed:
+  grams × rpm × cylinders × 0.03. A publication is not a combustion event.
+
 ### engine
 
 Changes the simulated engine's controls and reports its state. It needs the engine plant. Every

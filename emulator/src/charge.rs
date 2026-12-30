@@ -1,0 +1,222 @@
+//! Four-stroke cylinder air from a controller's completed charge publications.
+//! An estimate is not a firing event. Neither the reference word nor the meter
+//! integral is substituted when the strategy has not yet supplied a valid fill.
+
+use crate::addr::Addr;
+use crate::cpu::Cpu;
+use crate::identity::{CalibrationId, Identity, StrategyKey};
+use crate::toml::{parse_toml, Value};
+use std::fmt;
+use std::sync::Arc;
+
+pub const MAX_PROFILE_BYTES: usize = 16384;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChargeError {
+    Field(String),
+    Syntax(String),
+    Mismatch(&'static str),
+}
+
+impl fmt::Display for ChargeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Field(k) => write!(f, "invalid, missing or unknown charge field: {k}"),
+            Self::Syntax(s) => write!(f, "charge profile: {s}"),
+            Self::Mismatch(s) => write!(f, "charge profile does not match {s}"),
+        }
+    }
+}
+impl std::error::Error for ChargeError {}
+
+#[derive(Clone, Debug)]
+struct Source {
+    name: String,
+    word: u16,
+    flag: Option<(u16, u8)>,
+}
+
+/// One specific export. Addresses are physical RAM or explicit CPU bank:ROM.
+#[derive(Clone, Debug)]
+pub struct ChargeProfile {
+    pub name: String,
+    pub src: String,
+    pub litres: f64,
+    pub cylinders: u8,
+    pub valves_per_cylinder: u8,
+    strategy: StrategyKey,
+    calibration: CalibrationId,
+    clock: u64,
+    count_at: Addr,
+    divisor: Addr,
+    writer: Addr,
+    next_pc: u16,
+    selected: u16,
+    speed: u16,
+    speed_scale: u16,
+    counts_per_lb: u32,
+    sources: Vec<Source>,
+}
+
+fn field(key: &str) -> ChargeError {
+    ChargeError::Field(key.into())
+}
+
+fn ram(s: &str, word: bool) -> Option<u16> {
+    let a = Addr::parse(s).ok()?;
+    (a.bank.is_none() && (0x24..0x2000).contains(&a.addr) && (!word || a.addr & 1 == 0)).then_some(a.addr)
+}
+
+impl ChargeProfile {
+    pub fn parse(text: &str) -> Result<Self, ChargeError> {
+        if text.len() > MAX_PROFILE_BYTES {
+            return Err(field("size"));
+        }
+        let t = parse_toml(text).map_err(|e| ChargeError::Syntax(e.to_string()))?;
+        let keys = ["name", "src", "litres", "cylinders", "valves_per_cylinder", "strategy", "calibration",
+            "states_per_second", "count_at", "divisor", "writer", "next_pc", "selected", "speed",
+            "speed_counts_per_rpm", "counts_per_lb", "sources"];
+        for entry in &t.entries {
+            if !keys.contains(&entry.key.as_str()) {
+                return Err(field(&entry.key));
+            }
+        }
+        let string = |k| t.get(k).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or_else(|| field(k));
+        let number = |k, max| t.get(k).and_then(Value::as_int).filter(|n| (1..=max).contains(n)).ok_or_else(|| field(k));
+        let rom = |k| Addr::parse(string(k)?).ok().filter(|a| a.bank.is_some() && a.addr >= 0x2000).ok_or_else(|| field(k));
+        let word = |k| ram(string(k)?, true).ok_or_else(|| field(k));
+        let writer = rom("writer")?;
+        let next = rom("next_pc")?;
+        if writer.bank != next.bank || !matches!(next.addr.checked_sub(writer.addr), Some(1..=7)) {
+            return Err(field("next_pc"));
+        }
+        let divisor = rom("divisor")?;
+        if divisor.addr & 1 != 0 {
+            return Err(field("divisor"));
+        }
+        let Some(Value::Array(rows)) = t.get("sources") else { return Err(field("sources")) };
+        if !(1..=16).contains(&rows.len()) {
+            return Err(field("sources"));
+        }
+        let mut sources = Vec::new();
+        for (index, row) in rows.iter().enumerate() {
+            let bad = || field(&format!("sources[{index}]"));
+            let Value::Table(r) = row else { return Err(bad()) };
+            let name = r.get("name").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or_else(bad)?;
+            let word = r.get("word").and_then(Value::as_str).and_then(|s| ram(s, true)).ok_or_else(bad)?;
+            let flag = if index + 1 == rows.len() {
+                if r.entries.len() != 2 { return Err(bad()) }
+                None
+            } else {
+                if r.entries.len() != 4 { return Err(bad()) }
+                let addr = r.get("flag").and_then(Value::as_str).and_then(|s| ram(s, false)).ok_or_else(bad)?;
+                let bit = r.get("bit").and_then(Value::as_int).filter(|b| (0..8).contains(b)).ok_or_else(bad)?;
+                Some((addr, 1 << bit))
+            };
+            if sources.iter().any(|s: &Source| s.name == name || s.flag == flag) { return Err(bad()) }
+            sources.push(Source { name: name.into(), word, flag });
+        }
+        Ok(Self {
+            name: string("name")?.into(), src: string("src")?.into(),
+            litres: t.get("litres").and_then(Value::as_f64).filter(|n| *n > 0.0 && n.is_finite()).ok_or_else(|| field("litres"))?,
+            cylinders: number("cylinders", 255)? as u8,
+            valves_per_cylinder: number("valves_per_cylinder", 255)? as u8,
+            strategy: string("strategy")?.parse().map_err(|_| field("strategy"))?,
+            calibration: string("calibration")?.parse().map_err(|_| field("calibration"))?,
+            clock: number("states_per_second", u32::MAX as i64)? as u64,
+            count_at: rom("count_at")?, divisor, writer, next_pc: next.addr,
+            selected: word("selected")?, speed: word("speed")?,
+            speed_scale: number("speed_counts_per_rpm", 65535)? as u16,
+            counts_per_lb: number("counts_per_lb", u32::MAX as i64)? as u32,
+            sources,
+        })
+    }
+
+    fn reference(&self, cpu: &Cpu) -> u16 {
+        u16::from_le_bytes([cpu.bus.peek_at(self.divisor), cpu.bus.peek_at(self.divisor.offset(1))])
+    }
+
+    pub fn bind(self, cpu: &Cpu, id: &Identity) -> Result<ChargePlant, ChargeError> {
+        use ChargeError::Mismatch;
+        if self.strategy != id.key() || self.calibration != id.calibration { return Err(Mismatch("image identity")) }
+        if self.clock != cpu.states_per_second() { return Err(Mismatch("machine clock")) }
+        let image = cpu.bus.image.as_ref().ok_or(Mismatch("image layout"))?;
+        for (a, len) in [(self.writer, (self.next_pc - self.writer.addr) as usize), (self.count_at, 1), (self.divisor, 2)] {
+            if !image.slots.iter().any(|s| s.bank == a.bank && s.holds(a.addr, len)) { return Err(Mismatch("mapped banks")) }
+        }
+        if cpu.bus.peek_at(self.count_at) != self.cylinders { return Err(Mismatch("cylinder count")) }
+        if self.reference(cpu) == 0 { return Err(Mismatch("nonzero reference")) }
+        Ok(ChargePlant { profile: Arc::new(self), last: None, publications: 0, rejected: 0 })
+    }
+}
+
+/// Last accepted foreground estimate. Flow is the equivalent steady speed
+/// demand, not the upstream meter or the delayed background flow word.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fill {
+    pub states: u64,
+    pub raw: u16,
+    pub reference: u16,
+    pub load_q15: u16,
+    pub saturated: bool,
+    pub speed_raw: u16,
+    pub rpm: f64,
+    pub grams: f64,
+    pub cyl_air_kgh: f64,
+    source: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChargePlant {
+    profile: Arc<ChargeProfile>,
+    last: Option<Fill>,
+    publications: u64,
+    rejected: u64,
+}
+
+impl ChargePlant {
+    pub fn profile(&self) -> &ChargeProfile { &self.profile }
+    pub fn fill(&self) -> Option<Fill> { self.last }
+    pub fn source(&self) -> Option<&str> { self.last.map(|f| self.profile.sources[f.source].name.as_str()) }
+    pub fn publications(&self) -> u64 { self.publications }
+    pub fn rejected(&self) -> u64 { self.rejected }
+
+    pub(crate) fn restart(&mut self) {
+        self.last = None;
+        self.publications = 0;
+        self.rejected = 0;
+    }
+
+    #[inline]
+    pub(crate) fn at_writer(&self, cpu: &Cpu) -> bool {
+        cpu.pc == self.profile.writer.addr && Some(cpu.fetch_bank()) == self.profile.writer.bank
+    }
+
+    /// Called only after a successful instruction at the declared writer.
+    pub(crate) fn published(&mut self, cpu: &Cpu) {
+        let p = &self.profile;
+        self.publications += 1;
+        let byte = |a| cpu.bus.peek65(0, a); // common area below 0x2000
+        let word = |a: u16| u16::from_le_bytes([byte(a), byte(a + 1)]);
+        let source = p.sources.iter().position(|s| s.flag.is_none_or(|(a, mask)| byte(a) & mask != 0))
+            .expect("the last source is unconditional");
+        let raw = word(p.selected);
+        let reference = p.reference(cpu);
+        if cpu.pc != p.next_pc || Some(cpu.fetch_bank()) != p.writer.bank || raw != word(p.sources[source].word)
+            || reference == 0 || cpu.bus.peek_at(p.count_at) != p.cylinders {
+            self.rejected += 1;
+            self.last = None;
+            return;
+        }
+        let speed_raw = word(p.speed);
+        let rpm = f64::from(speed_raw) / f64::from(p.speed_scale);
+        let grams = f64::from(raw) * 453.59237 / f64::from(p.counts_per_lb);
+        let q = (u32::from(raw) << 15) / u32::from(reference);
+        self.last = Some(Fill {
+            states: cpu.states, raw, reference, load_q15: q.min(65535) as u16, saturated: q > 65535,
+            speed_raw, rpm, grams, source,
+            // One induction per cylinder in two revolutions, g/min to kg/h.
+            cyl_air_kgh: grams * rpm * f64::from(p.cylinders) * 0.03,
+        });
+    }
+}

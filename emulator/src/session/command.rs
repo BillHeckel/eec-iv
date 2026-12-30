@@ -263,6 +263,9 @@ pub enum Command {
     /// The engine and vehicle files the engine plant runs the strategy on (their ids; `None`: the
     /// ledger's link). RUTH on BOB B3.
     PlantFiles { engine: Option<String>, vehicle: Option<String> },
+    /// A bounded external TOML profile, kept in the log for reproducible replay.
+    ChargePlant { profile: Option<String> },
+    Charge,
     /// Change engine controls (and report the engine's state). Needs the engine plant.
     Engine(EngineSettings),
     /// Read bytes; `addr` may name an 8065 bank (`1:0x2132`).
@@ -745,6 +748,12 @@ impl Command {
                 }
             }
             Command::Plant(kind) => put("plant", kind.name().into()),
+            Command::ChargePlant { profile } => {
+                if let Some(text) = profile {
+                    put("profile", text.clone().into());
+                }
+            }
+            Command::Charge => {}
             Command::PlantFiles { engine, vehicle } => {
                 if let Some(e) = engine {
                     put("engine", e.clone().into());
@@ -1157,6 +1166,7 @@ impl Command {
             Command::Bookmark { .. } | Command::Unbookmark { .. } => true,
             Command::Info
             | Command::Inputs
+            | Command::Charge
             | Command::Outputs { .. }
             | Command::Read { .. }
             | Command::ReadWord { .. }
@@ -1218,6 +1228,7 @@ impl Command {
             | Command::SetHsiPulse { .. }
             | Command::Plant(_)
             | Command::PlantFiles { .. }
+            | Command::ChargePlant { .. }
             | Command::WriteRam { .. }
             | Command::PokeCal { .. }
             | Command::SetCal { .. }
@@ -1304,6 +1315,8 @@ impl Command {
             Command::Outputs { .. } => "outputs",
             Command::Plant(_) => "plant",
             Command::PlantFiles { .. } => "plant_files",
+            Command::ChargePlant { .. } => "charge_plant",
+            Command::Charge => "charge",
             Command::Engine(_) => "engine",
             Command::Read { .. } => "read",
             Command::ReadWord { .. } => "read_word",

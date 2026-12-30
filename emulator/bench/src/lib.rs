@@ -286,6 +286,12 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec { name: "plant", about: "What the module is plugged into.", fields: &[f("plant", "\"none\", \"bench\" or \"engine\"", Required, "bench needs a bench profile, engine an engine profile")] },
     CommandSpec {
+        name: "charge_plant",
+        about: "Attach an image-bound cylinder air model, or detach with no profile.",
+        fields: &[f("profile", "string", Optional, "external TOML text (up to 16 KiB); logged for replay")],
+    },
+    CommandSpec { name: "charge", about: "Read the last completed cylinder fill estimate and source.", fields: &[] },
+    CommandSpec {
         name: "plant_files",
         about: "The engine and vehicle files the engine plant runs the strategy on, by id (definitions/engines/, definitions/vehicles/); a field left out is the ledger's link. A running engine plant is rebuilt on them. Replies with the files in use and those on offer.",
         fields: &[f("engine", "string", Optional, "an engine file id, e.g. ford-cosworth-bob-2.9-24v; same cylinder count as the strategy's own"), f("vehicle", "string", Optional, "a vehicle file id")],
@@ -1404,6 +1410,12 @@ pub fn parse_command(request: &Json, base: &Path) -> Result<Command, String> {
         "inputs" => Command::Inputs,
         "outputs" => Command::Outputs { last: a.opt("last", usizev)? },
         "plant" => Command::Plant(a.req("plant", plant)?),
+        "charge_plant" => Command::ChargePlant { profile: a.opt("profile", |v| {
+            let s = string(v)?;
+            if s.len() > eec_emu::charge::MAX_PROFILE_BYTES { return Err("at most 16 KiB".into()) }
+            Ok(s)
+        })? },
+        "charge" => Command::Charge,
         "plant_files" => {
             let id = |v: &Json| v.as_str().filter(|s| !s.is_empty() && s.len() <= 64).map(str::to_string).ok_or_else(|| "a file id (1 to 64 characters)".to_string());
             Command::PlantFiles { engine: a.opt("engine", id)?, vehicle: a.opt("vehicle", id)? }

@@ -716,6 +716,21 @@ impl Session {
             Command::Outputs { last } => self.outputs(last),
             Command::Plant(kind) => self.set_plant(kind),
             Command::PlantFiles { engine, vehicle } => self.set_plant_files(engine, vehicle),
+            Command::ChargePlant { profile } => {
+                let model = match profile {
+                    None => None,
+                    Some(text) => {
+                        check(self.st().edits.is_empty(), || "charge_plant: load the image without session edits".into())?;
+                        let p = crate::charge::ChargeProfile::parse(&text)
+                            .and_then(|p| p.bind(&self.st().cpu, &self.img().identity))
+                            .map_err(|e| e.to_string())?;
+                        Some(Box::new(p))
+                    }
+                };
+                self.st_mut().charge = model;
+                Ok(self.charge_status())
+            }
+            Command::Charge => Ok(self.charge_status()),
             Command::Engine(s) => self.engine_cmd(s),
             Command::Read { addr, len } => self.read(addr, len).map_err(String::from),
             Command::Remap { order } => self.patches_lifted(|s| s.remap(order)).map_err(String::from),
@@ -1094,7 +1109,7 @@ impl Session {
         // The key On, powered. With a Keep-Alive Memory range the key can power the module off;
         // without one it never powers off (nothing says which RAM would survive).
         let power = ModulePower::new(self.kam_of(&image).ok());
-        let mut st = State { cpu, plant: Plant::None, cursor, inputs, sto: StoTrack::default(), outputs, edits: Vec::new(), link: None, power, phase: PhaseTracker::default(), power_ons: 0, host_patches: Vec::new(), pats_hold: Vec::new(), scp_reader: None, faults: Default::default(), clock_base: 0 };
+        let mut st = State { cpu, plant: Plant::None, charge: None, cursor, inputs, sto: StoTrack::default(), outputs, edits: Vec::new(), link: None, power, phase: PhaseTracker::default(), power_ons: 0, host_patches: Vec::new(), pats_hold: Vec::new(), scp_reader: None, faults: Default::default(), clock_base: 0 };
         after_power(&mut st);
         // The image and its machine replace the old ones together.
         let banked = st.cpu.kind() != crate::cpu::CpuKind::I8061;
@@ -1232,6 +1247,24 @@ impl Session {
         }
         self.key_cycle()?;
         Ok(map([("count", addrs.len().into()), ("time_s", self.now_s().into())]))
+    }
+
+    fn charge_status(&self) -> Value {
+        let Some(p) = &self.st().charge else { return map([("attached", false.into())]) };
+        let profile = p.profile();
+        let fill = p.fill().map_or(Value::Null, |f| map([
+            ("states", f.states.into()), ("raw", f.raw.into()), ("reference", f.reference.into()),
+            ("load_q15", f.load_q15.into()), ("saturated", f.saturated.into()),
+            ("speed_raw", f.speed_raw.into()), ("rpm", Value::Num(f.rpm)),
+            ("grams_inferred", Value::Num(f.grams)), ("cyl_air_kgh_inferred", Value::Num(f.cyl_air_kgh)),
+            ("source", p.source().map_or(Value::Null, |s| s.into())),
+        ]));
+        map([
+            ("attached", true.into()), ("name", profile.name.clone().into()), ("src", profile.src.clone().into()),
+            ("litres", Value::Num(profile.litres)), ("cylinders", profile.cylinders.into()),
+            ("valves_per_cylinder", profile.valves_per_cylinder.into()),
+            ("publications", p.publications().into()), ("rejected", p.rejected().into()), ("fill", fill),
+        ])
     }
 
     fn info(&self) -> Value {

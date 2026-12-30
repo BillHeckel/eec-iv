@@ -8,6 +8,26 @@ states/s model](8065-image-checks.md#timer-consumers-and-nominal-rates) is
 an inference. No pin assignment, physical speed, air-mass unit, shift
 quality, emissions result or completed monitor follows from these runs.
 
+## Cylinder-air model
+
+The [external air model](ODAL1FA/charge.toml) is for R6 only. The 5.4 L,
+three-valve V8 geometry is specified, not decoded. The count byte is
+independently checked. See the [bench interface](../../emulator/bench/README.md#charge_plant-and-charge)
+and the [scale derivation](8065-charge-scale.md#mass-scale-and-its-limits).
+
+**FACT (air replay, V6).** On four independent loads, attach before
+starting the [V6 diagnostic experiment](8065-charge-scale.md#what-the-strategy-actually-selected).
+Read the model after each of the first 16 foreground stores. The model
+accepted 64 publications, with 16 crank, 36 alternate and 12 normal.
+At input 24576 on publication five the raw result was 4122, the speed
+word 4799 and the computed Q15 ratio 17665. At that point using the
+meter integral 2952 would give the wrong cylinder air.
+
+**INFERENCE.** The model converts 4122 to about 0.446 g per induction.
+The conversion assumes Q22 lb, not a measured mass. The pressure,
+physical valve timing, torque and actual sequence of cylinder firings
+do not follow from this test. These are air-model checks only.
+
 ## Reproducing the input conditions
 
 **FACT (P0 to P7).** Use a fresh load for each condition. P0 and P1
