@@ -1,4 +1,4 @@
-//! Local-image regressions for S6, FB6 and O1. No ROM in
+//! Local-image regressions for S6, FB6, O1 and O2. No ROM in
 //! the test or executable. The recipe contains only bench requests.
 use eec_bench::{handle_line, parse_command, replay};
 use eec_emu::session::{BankLayout, Command, Session};
@@ -31,33 +31,144 @@ fn attachments() -> [Value; 2] {
     ]
 }
 
-#[test]
-#[ignore = "set ODAL1FA_ROM to the local, original compact R6 image"]
-fn slow_feedback_expires_before_the_controller_clears_speed() {
+fn begin(feedback: bool, rpm: u64) -> (Session, Value) {
     let mut plan: Value = serde_json::from_str(&DATA.read("experiment.json")).unwrap();
-    plan["load"]["path"] = json!(std::env::var("ODAL1FA_ROM").unwrap());
+    let path = std::env::var("ODAL1FA_ROM").expect("ODAL1FA_ROM must name a local R6 image");
+    plan["load"]["path"] = json!(path);
     let mut s = Session::new();
     s.use_no_ledgers();
     let load = request(&mut s, &plan["load"]);
-    assert_eq!(load["ledger_state"], "none");
+    assert_eq!(load["size"], 221184);
+    assert_eq!(load["identity"]["calibration"], "968d52029ac206e0");
+    assert_eq!(
+        load["ledger_state"], "none",
+        "use a copy without a sidecar ledger"
+    );
     assert_eq!(load["edits"], 0);
     assert_eq!(load["states_per_second"], 9_000_000);
     for q in attachments() {
         request(&mut s, &q);
     }
-    // P2 paired generators; same period ratios and unmodified cell as FB6.
+    // Preserve the original recipe in the P3 control.
     for q in plan["stimulus"].as_array_mut().unwrap() {
-        match q["cmd"].as_str().unwrap() {
-            "set_pip_rpm" => q["rpm"] = json!(240),
-            "set_hsi_pulse" => {
-                q["high_states"] = json!(3_937_500);
-                q["low_states"] = json!(562_500);
+        if rpm != 1200 {
+            let t = 135_000_000 / rpm;
+            assert_eq!(t * rpm, 135_000_000);
+            match q["cmd"].as_str().unwrap() {
+                "set_pip_rpm" => q["rpm"] = json!(rpm),
+                "set_hsi_pulse" => {
+                    q["high_states"] = json!(7 * t);
+                    q["low_states"] = json!(t);
+                }
+                _ => {}
             }
-            _ => {}
         }
         request(&mut s, q);
     }
-    request(&mut s, &plan["feedback"]);
+    if feedback {
+        request(&mut s, &plan["feedback"]);
+    }
+    (s, plan)
+}
+
+fn word(s: &mut Session, expr: &str) -> u64 {
+    let result = request(s, &json!({"cmd":"eval","expr":expr}));
+    let number = result["value"].as_f64().unwrap();
+    assert_eq!(number, number as u64 as f64);
+    number as u64
+}
+
+#[test]
+#[ignore = "set ODAL1FA_ROM to the local, original compact R6 image"]
+fn captures_reset_on_both_edges_but_only_rises_supply_speed_periods() {
+    for feedback in [false, true] {
+        let (mut s, plan) = begin(feedback, 1200);
+        for q in [
+            json!({"cmd":"watch","on":"write","addr":"0x1620","len":2,
+                   "condition":"bank==0 && pc==0x3651"}),
+            json!({"cmd":"break","addr":"0:0x3684"}),
+            json!({"cmd":"break","addr":"0:0x342F"}),
+            json!({"cmd":"break","addr":"0:0x3444"}),
+            json!({"cmd":"watch","on":"write","addr":"0x0186","len":2}),
+        ] {
+            request(&mut s, &q);
+        }
+        let mut edges = 0;
+        let mut rises = vec![0_u64];
+        let mut falls = Vec::new();
+        let (mut wraps, mut divides, mut wrong_edge, mut wrong_rounding) = (0, 0, 0, 0);
+        let mut pending = None;
+        while edges < 129 {
+            let event = request(&mut s, &plan["sample"][0]);
+            match event["pc"].as_str().unwrap() {
+                "0:0x3651" => {
+                    edges += 1;
+                    assert_eq!(event["stop"]["by"], "0:0x364D");
+                    assert_eq!(word(&mut s, "word[0x1620]"), 0);
+                    let pins = request(&mut s, &json!({"cmd":"inputs"}));
+                    let crank = &pins["hsi_activity"][0];
+                    assert_eq!(crank["pin"], 0);
+                    assert_eq!(crank["total"], edges);
+                    let edge = crank["recent"].as_array().unwrap().last().unwrap();
+                    let high = edges % 2 == 0;
+                    assert_eq!(edge["high"], high);
+                    assert_eq!(word(&mut s, "R62 & 1"), u64::from(high));
+                    let t = edge["states"].as_u64().unwrap();
+                    assert_eq!(word(&mut s, "word[0x01D0]+65536*byte[0x5E]"), t / 32);
+                    if high {
+                        rises.push(t);
+                    } else {
+                        falls.push(t);
+                    }
+                }
+                "0:0x3684" => {
+                    let i = rises.len() - 1;
+                    let (a, b) = (rises[i - 1] / 32, rises[i] / 32);
+                    assert_eq!(word(&mut s, "word[0x018A]+65536*byte[0xCE]"), b - a);
+                    wraps += usize::from(i > 1 && b % 65536 < a % 65536);
+                }
+                "0:0x342F" => assert_eq!(word(&mut s, "R34+65536*R36"), 16_875_000),
+                "0:0x3444" => {
+                    let i = rises.len() - 1;
+                    let j = falls.len() - 1;
+                    assert!(i >= 2 && j >= 1);
+                    let (a, b) = (rises[i - 1], rises[i]);
+                    let ticks = b / 32 - a / 32;
+                    assert_eq!(word(&mut s, "R2A+65536*R2C"), b / 32);
+                    assert_eq!(word(&mut s, "R38+65536*R3A"), ticks);
+                    wrong_edge += usize::from(ticks != falls[j] / 32 - falls[j - 1] / 32);
+                    wrong_rounding += usize::from(ticks != (b - a) / 32);
+                    assert!(pending.replace(16_875_000 / ticks).is_none());
+                }
+                "0:0x3452" => {
+                    assert_eq!(event["stop"]["by"], "0:0x344F");
+                    let expected = pending.take().unwrap();
+                    let c = request(&mut s, &json!({"cmd":"charge"}));
+                    assert_eq!(word(&mut s, "word[0x0186]"), expected);
+                    assert_eq!(c["speed_update"]["raw"], expected);
+                    assert_eq!(c["speed_update"]["age_states"], 0);
+                    divides += 1;
+                }
+                _ => panic!("unexpected stop: {event}"),
+            }
+        }
+        assert!(pending.is_none());
+        let counts = (wraps, divides, wrong_edge, wrong_rounding);
+        assert_eq!(
+            counts,
+            if feedback {
+                (3, 11, 10, 6)
+            } else {
+                (4, 15, 4, 12)
+            }
+        );
+    }
+}
+
+#[test]
+#[ignore = "set ODAL1FA_ROM to the local, original compact R6 image"]
+fn slow_feedback_expires_before_the_controller_clears_speed() {
+    let (mut s, plan) = begin(true, 240);
     request(&mut s, &plan["observe"][1]);
     for _ in 0..2 {
         let event = request(&mut s, &plan["sample"][0]);
@@ -159,30 +270,9 @@ fn recipe_parses_and_refuses_an_unrelated_image() {
 #[test]
 #[ignore = "set ODAL1FA_ROM to the local, original compact R6 image"]
 fn compare_open_and_feedback_at_the_same_foreground_writes() {
-    let path = std::env::var("ODAL1FA_ROM").expect("ODAL1FA_ROM must name a local R6 image");
-    let mut plan: Value = serde_json::from_str(&DATA.read("experiment.json")).unwrap();
-    plan["load"]["path"] = json!(path);
-    assert_eq!(plan["samples"], 16);
     for feedback in [false, true] {
-        let mut s = Session::new();
-        s.use_no_ledgers();
-        let load = request(&mut s, &plan["load"]);
-        assert_eq!(load["size"], 221184);
-        assert_eq!(load["states_per_second"], 9_000_000);
-        assert_eq!(load["identity"]["calibration"], "968d52029ac206e0");
-        assert_eq!(
-            load["ledger_state"], "none",
-            "use a copy without a sidecar ledger"
-        );
-        for q in attachments() {
-            request(&mut s, &q);
-        }
-        for q in plan["stimulus"].as_array().unwrap() {
-            request(&mut s, q);
-        }
-        if feedback {
-            request(&mut s, &plan["feedback"]);
-        }
+        let (mut s, plan) = begin(feedback, 1200);
+        assert_eq!(plan["samples"], 16);
         for q in plan["observe"].as_array().unwrap() {
             request(&mut s, q);
         }

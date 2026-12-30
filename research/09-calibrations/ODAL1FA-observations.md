@@ -328,6 +328,36 @@ overflow was observed in these four checks. The divisor is not a fill
 sample. **UNKNOWN:** physical mass per count and the full upstream
 derivation of the base, history, gains and alternate sources.
 
+## Check the timing source against applied pin transitions
+
+**FACT (O2).** Cross P2, P3 and P4 at converter channel 1 = 24576 with
+fixed versus FB6 timing and the 200 and 400 N m S6 scenarios. Use a
+fresh session per case. Watch writes to 1620 completing at 0:3651.
+For P2 observe 13 transitions fixed or six with feedback, following
+the latter to 0:33CF. For P3 and P4 observe 129 each. Across 1070
+transitions, 0:364D reset 1620 on **both** polarities. R62 bit 0
+matched the level, and the low byte of 005E with word 01D0 matched
+the applied HSI0 state count divided by 32, rounded down. Use
+`inputs.hsi_activity`, not the requested generator frequency.
+
+At 0:3676 and 0:3684 the first rising capture in each session used
+an initial zero. The other 518 rising captures used the preceding
+rise, including 25 low-word wraps. In 91 divisions at 0:3444,
+R2A:R2C (low:high) identified the capture; R3A:R38 (high:low)
+was the difference of the two truncated counts. Substituting the
+two most recent falling timestamps gave 49 mismatches; truncating
+only after subtracting the rising timestamps also gave 49. The
+two error sets need not coincide. Every 0:344F write matched
+`floor(16875000 / period)`. The P3 subset at 200 N m is exercised
+by the local-image edge test in `charge_odal.rs`.
+
+**INFERENCE.** These results identify the simulated timing source
+in the observed paths, not a physical sensor. The rise-to-store lag
+was 8308 to 472052 states; at both fixed P2 loads one lag exceeded
+the 450000-state example fill budget. A fresh speed publication may
+describe a much older interval. **UNKNOWN:** physical edge assignment,
+interrupt latency on hardware and behavior at full 24-bit wrap.
+
 ## Speed loss is not a fill or a shaft update
 
 **FACT (O1, original R6, 9 million model states/s).** Keep the P2 pair
