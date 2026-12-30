@@ -328,6 +328,46 @@ overflow was observed in these four checks. The divisor is not a fill
 sample. **UNKNOWN:** physical mass per count and the full upstream
 derivation of the base, history, gains and alternate sources.
 
+## Follow a converter change through the filter and the shaft
+
+**FACT (O3).** Repeat P3 and P4, each under fixed or feedback timing,
+at 200 and 400 N m. After selected write eight, set converter channel
+1 from 24576 to 16384, 24576 (control), or 32768. With the same local
+image and release build as above, run from `emulator/`:
+
+```bash
+dir=../research/09-calibrations/ODAL1FA
+bash "$dir/run-step.sh" fixed 1200 16384 200
+bash "$dir/run-step.sh" feedback 3000 32768 400
+```
+
+The [runner](ODAL1FA/run-step.sh) starts a clean process for each
+case. Its [checks](ODAL1FA/check-step.jq) compare the actual paths
+at 0:5090, 0:50A2, 0:50A8, 0:50BB and 0:50DC against the decisions
+predicted from RAM. Also checked are both filter passes, the selected
+word, speed writer and age, cylinder sequence, completed mass and shaft
+energy. TSV is emitted only after a complete run. The age columns count
+model states, not milliseconds or physical capture age.
+
+Across 24 runs of 64 stores, the normal candidate took the second
+filter result 672 times, retained the base 820 times and took the
+cap 44 times. Retaining the prior publication via 0:5090 was not
+observed. Every base or cap case ultimately selected **alternate**.
+Final counts were 96 crank, 180 normal and 1260 alternate. Of 1476
+rotating samples, 348 differed from the shaft latch and 221 had speed
+publication ages over 450000 states. No extra freshness gate was used.
+
+At fixed P3, 200 N m, write nine had three different meter readings
+but the same alternate fill of 5700, not the normal candidate 4213.
+At fixed P4 the corresponding normal fills were 2713, 2916 and 3307.
+The P4 sector latch was still 3085 at that write; the next observation
+showed the respective ninth fill latched. See the local-image step test.
+
+**INFERENCE.** A converter response alone cannot identify the air
+used in a sector. Compare the selector and latch, not just the meter.
+**UNKNOWN:** calibrated physical input levels, actual air mass,
+actuator response and whether any of these transients occurs in a car.
+
 ## Check the timing source against applied pin transitions
 
 **FACT (O2).** Cross P2, P3 and P4 at converter channel 1 = 24576 with

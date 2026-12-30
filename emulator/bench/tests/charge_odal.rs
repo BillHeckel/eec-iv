@@ -1,4 +1,4 @@
-//! Local-image regressions for S6, FB6, O1 and O2. No ROM in
+//! Local-image regressions for S6, FB6 and O1 through O3. No ROM in
 //! the test or executable. The recipe contains only bench requests.
 use eec_bench::{handle_line, parse_command, replay};
 use eec_emu::session::{BankLayout, Command, Session};
@@ -230,6 +230,60 @@ fn slow_feedback_expires_before_the_controller_clears_speed() {
             &projection,
             frozen.get_or_insert_with(|| projection.clone())
         );
+    }
+}
+
+#[test]
+#[ignore = "set ODAL1FA_ROM to the local, original compact R6 image"]
+fn converter_step_reaches_the_filter_but_selection_and_latching_are_separate() {
+    for rpm in [1200, 3000] {
+        let mut controls = None;
+        for (target, meter, normal) in [(16384, 187, 2713), (24576, 430, 2916), (32768, 859, 3307)]
+        {
+            let (mut s, plan) = begin(false, rpm);
+            request(&mut s, &plan["observe"][1]);
+            let sample = |s: &mut Session| {
+                let hit = request(s, &plan["sample"][0]);
+                assert_eq!(hit["stop"]["by"], "0:0x50E1");
+                assert_eq!(hit["pc"], "0:0x50E5");
+                let c = request(s, &json!({"cmd":"charge"}));
+                assert_eq!(c["fill"]["age_states"], 0);
+                assert_eq!(c["rejected"], 0);
+                c
+            };
+            let prefix: Vec<_> = (0..8).map(|_| sample(&mut s)).collect();
+            assert_eq!(&prefix, controls.get_or_insert_with(|| prefix.clone()));
+            let eighth = &prefix[7]["fill"];
+            let step = request(
+                &mut s,
+                &json!({"cmd":"set_ext","channel":1,"counts":target}),
+            );
+            assert_eq!(step["applied"], true);
+            assert_eq!(step["seen"], target);
+            let ninth = sample(&mut s);
+            assert_eq!(ninth["publications"], 9);
+            assert_eq!(word(&mut s, "word[0x1354]"), meter);
+            let (source, raw) = if rpm == 1200 {
+                assert_eq!(word(&mut s, "word[0x0752]"), 4213);
+                assert_eq!(word(&mut s, "word[0x075A]"), 5700);
+                assert_eq!(word(&mut s, "byte[0xAA] & 1"), 1);
+                ("alternate", 5700)
+            } else {
+                assert_eq!(word(&mut s, "word[0x0752]"), normal);
+                assert_eq!(word(&mut s, "byte[0xAA] & 1"), 0);
+                ("normal", normal)
+            };
+            assert_eq!(ninth["fill"]["source"], source);
+            assert_eq!(ninth["fill"]["raw"], raw);
+            assert_eq!(word(&mut s, "word[0x10BA]"), raw);
+            let air = ninth["engine"]["point"]["air_kg"].as_f64().unwrap();
+            assert!((air - raw as f64 * 0.45359237 / 4194304.0).abs() < 1e-14);
+            assert_eq!(ninth["shaft"]["latched_states"], eighth["states"]);
+            assert_eq!(ninth["shaft"]["latched_raw"], eighth["raw"]);
+            let tenth = sample(&mut s);
+            assert_eq!(tenth["shaft"]["latched_states"], ninth["fill"]["states"]);
+            assert_eq!(tenth["shaft"]["latched_raw"], raw);
+        }
     }
 }
 
