@@ -5,11 +5,14 @@ use eec_emu::session::{BankLayout, Command, Session};
 use serde_json::{json, Value};
 use std::path::Path;
 
-const RECIPE: &str = include_str!("../../../research/09-calibrations/ODAL1FA/experiment.json");
-const PROFILE: &str = include_str!("../../../research/09-calibrations/ODAL1FA/charge.toml");
+#[path = "../../tests/charge_data/mod.rs"]
+mod charge_data;
+use charge_data::Scenario;
+const DATA: Scenario = Scenario(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../research/09-calibrations/ODAL1FA"
+));
 const ENGINE: &str = include_str!("../../definitions/engines/ford-modular-5.4-sohc-3v.toml");
-const CELL: &str = include_str!("../../../research/09-calibrations/ODAL1FA/cell.toml");
-const SHAFT: &str = include_str!("../../../research/09-calibrations/ODAL1FA/shaft.toml");
 
 fn request(s: &mut Session, q: &Value) -> Value {
     let r = handle_line(s, &q.to_string(), Path::new(".")).unwrap();
@@ -23,14 +26,14 @@ fn request(s: &mut Session, q: &Value) -> Value {
 
 fn attachments() -> [Value; 2] {
     [
-        json!({"cmd":"charge_plant","profile":PROFILE}),
-        json!({"cmd":"charge_engine","engine":ENGINE,"cell":format!("{CELL}\n{SHAFT}")}),
+        json!({"cmd":"charge_plant","profile":DATA.read("charge.toml")}),
+        json!({"cmd":"charge_engine","engine":ENGINE,"cell":DATA.loaded_cell()}),
     ]
 }
 
 #[test]
 fn recipe_parses_and_refuses_an_unrelated_image() {
-    let plan: Value = serde_json::from_str(RECIPE).unwrap();
+    let plan: Value = serde_json::from_str(&DATA.read("experiment.json")).unwrap();
     for group in ["stimulus", "observe", "sample"] {
         for q in plan[group].as_array().unwrap() {
             parse_command(q, Path::new(".")).unwrap();
@@ -66,7 +69,7 @@ fn recipe_parses_and_refuses_an_unrelated_image() {
 #[ignore = "set ODAL1FA_ROM to the local, original compact R6 image"]
 fn compare_open_and_feedback_at_the_same_foreground_writes() {
     let path = std::env::var("ODAL1FA_ROM").expect("ODAL1FA_ROM must name a local R6 image");
-    let mut plan: Value = serde_json::from_str(RECIPE).unwrap();
+    let mut plan: Value = serde_json::from_str(&DATA.read("experiment.json")).unwrap();
     plan["load"]["path"] = json!(path);
     assert_eq!(plan["samples"], 16);
     for feedback in [false, true] {

@@ -417,3 +417,36 @@ also checks integrated mass during the handoff and replays the 256 case.
 not a sensor identity, engineering unit, physical rate of change or
 verified running-mode charge. CA bit 7 stayed set at the sampled writes.
 Torque and shaft response remain conditional on the test cell.
+
+### Run the input-step experiment
+
+Use Bash and jq. From the repository root, build the bench and set
+`BWAK3N2_ROM` to your own unmodified 216 KiB stock image. Neither the
+[request recipe](BWAK3N2/experiment.json) nor the [runner](BWAK3N2/run-step.sh)
+contains or modifies an image.
+
+```bash
+(cd emulator && cargo build --release --locked -p eec-bench)
+export BWAK3N2_ROM=/absolute/path/to/your/stock-image.bin
+step=research/09-calibrations/BWAK3N2/run-step.sh
+bash "$step" feedback 512 150   # no-change control
+bash "$step" feedback 256 150   # lower A/D request
+bash "$step" fixed    256 150   # same request with fixed timing
+```
+
+Arguments are timing mode (`feedback` or `fixed`), channel 8 target
+(`256`, `512` or `768`) and test brake in N m (`150` or `350`).
+The defaults are `feedback 256 150`. The target column identifies the
+case, not a sampled input: the request occurs **after write 10**.
+The on-chip request is independent of external converter channel 1.
+
+Each successful invocation prints a tab-separated header and 46 rows.
+Check `raw` against `latched_raw` on writes 15 and 16. The former belongs
+to the ECU, the latter to the simulated sector. `inferred_g` is per
+cylinder; `completed_kg` accumulates completed sectors. Unavailable
+shaft fields remain empty while waiting for positive speed. The runner
+rejects a different image, a missing foreground stop, a rejected fill,
+a mismatched ratio or an unexpected shaft state rather than printing
+a partial table. To exercise the stock regression as well, run
+`cargo test --locked -p eec-bench --test charge_bwak -- --include-ignored`
+from `emulator/` with the same environment variable.

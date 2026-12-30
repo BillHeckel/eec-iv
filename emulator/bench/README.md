@@ -795,6 +795,8 @@ compares fixed waves against feedback while the controller changes its
 selected mass. The conditional point sees the new foreground publication
 immediately. The shaft uses it at the next sector boundary. Watch
 `shaft.latched_raw` and `shaft.completed` separately from `fill.raw`.
+The [Bash runner and instructions](../../research/09-calibrations/BWAK3N2-observations.md#run-the-input-step-experiment)
+produce a checked TSV for one of the twelve diagnostic cases.
 
 A terminal shaft state cancels future edges but retains ownership and
 the handoff flag. Check `shaft.status` for motion. Wave changes on reserved

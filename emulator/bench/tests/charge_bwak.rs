@@ -1,21 +1,53 @@
 //! Stock compact R2, separate from the two race images and full export.
-use eec_bench::{handle_line, replay};
+use eec_bench::{handle_line, parse_command, replay};
 use eec_emu::charge::ChargeProfile;
 use eec_emu::session::Session;
 use serde_json::{json, Value};
 use std::path::Path;
 
-const PROFILE: &str = include_str!("../../../research/09-calibrations/BWAK3N2/charge.toml");
+#[path = "../../tests/charge_data/mod.rs"]
+mod charge_data;
+use charge_data::Scenario;
+const DATA: Scenario = Scenario(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../research/09-calibrations/BWAK3N2"
+));
 const ENGINE: &str = include_str!("../../definitions/engines/ford-duratec-3.5-24v-v6.toml");
-const CELL: &str = include_str!("../../../research/09-calibrations/BWAK3N2/cell.toml");
-const SHAFT: &str = include_str!("../../../research/09-calibrations/BWAK3N2/shaft.toml");
+
+#[test]
+fn step_recipe_keeps_the_two_converters_and_clocks_distinct() {
+    let plan: Value = serde_json::from_str(&DATA.read("experiment.json")).unwrap();
+    assert!(plan["load"].get("path").is_none());
+    assert_eq!(plan["load"]["image_hash"], "fnv1a64:8b37c7ba93993560");
+    assert_eq!(plan["load"]["states_per_second"], 8_000_000);
+    assert_eq!(plan["load"]["bank_map"], json!([0, 1, 9, 8]));
+    assert_eq!(plan["load"]["short_bank"], 1);
+    assert_eq!(plan["after"], 10);
+    assert_eq!(plan["samples"], 46);
+    assert_eq!(
+        plan["stimulus"][3],
+        json!({"cmd":"set_ext","channel":1,"counts":24576})
+    );
+    assert_eq!(
+        plan["step"],
+        json!({"cmd":"set_ad","channel":8,"counts":256})
+    );
+    for group in ["stimulus", "sample"] {
+        for q in plan[group].as_array().unwrap() {
+            parse_command(q, Path::new(".")).unwrap();
+        }
+    }
+    for key in ["feedback", "observe", "step"] {
+        parse_command(&plan[key], Path::new(".")).unwrap();
+    }
+}
 
 #[test]
 fn stock_profile_has_six_cylinders_and_an_explicit_gate() {
-    let p = ChargeProfile::parse(PROFILE).unwrap();
+    let p = ChargeProfile::parse(&DATA.read("charge.toml")).unwrap();
     assert_eq!((p.cylinders, p.valves_per_cylinder, p.litres), (6, 4, 3.5));
     // A missing half of a guard is not an unconditional selector.
-    assert!(ChargeProfile::parse(&PROFILE.replace(", bit = 7", "")).is_err());
+    assert!(ChargeProfile::parse(&DATA.read("charge.toml").replace(", bit = 7", "")).is_err());
 }
 
 fn ask(s: &mut Session, q: Value) -> Value {
@@ -70,14 +102,18 @@ fn stock() -> Session {
     let path = std::env::var("BWAK3N2_ROM").unwrap();
     let mut s = Session::new();
     s.use_no_ledgers();
-    let load = ask(
-        &mut s,
-        json!({"cmd":"load","path":path,"bank_map":[0,1,9,8],
-        "short_bank":1,"states_per_second":8000000,"image_hash":"fnv1a64:8b37c7ba93993560"}),
-    );
+    let plan: Value = serde_json::from_str(&DATA.read("experiment.json")).unwrap();
+    let mut request = plan["load"].clone();
+    request["path"] = json!(path);
+    let load = ask(&mut s, request);
+    assert_eq!(load["states_per_second"], 8_000_000);
+    assert_eq!(load["edits"], 0);
     assert_eq!(load["identity"]["calibration"], "0233d5ba1598f3d4");
     assert_eq!(load["ledger_state"], "none");
-    ask(&mut s, json!({"cmd":"charge_plant","profile":PROFILE}));
+    ask(
+        &mut s,
+        json!({"cmd":"charge_plant","profile":DATA.read("charge.toml")}),
+    );
     s
 }
 
@@ -97,10 +133,12 @@ fn waves(s: &mut Session, rpm: u32) {
 
 fn dyno(load: u32, rpm: u32) -> Session {
     let mut s = stock();
-    let drive = SHAFT.replace("load_nm = 150", &format!("load_nm = {load}"));
+    let drive = DATA
+        .shaft()
+        .replace("load_nm = 150", &format!("load_nm = {load}"));
     ask(
         &mut s,
-        json!({"cmd":"charge_engine","engine":ENGINE,"cell":format!("{CELL}\n{drive}")}),
+        json!({"cmd":"charge_engine","engine":ENGINE,"cell":format!("{}\n{drive}", DATA.cell())}),
     );
     ask(&mut s, json!({"cmd":"break","addr":"8:0x6A74"}));
     let start = ask(&mut s, json!({"cmd":"run","instructions":2200000}));
@@ -281,34 +319,46 @@ fn timing_feedback_changes_period_speed_not_the_crank_source() {
 fn rotating_ad_step_reaches_the_next_sector_through_the_actual_fill() {
     // AS2: the on-chip A/D stimulus is separate from converter channel 1.
     // These are diagnostic counts, not a calibrated temperature or pressure.
+    let plan: Value = serde_json::from_str(&DATA.read("experiment.json")).unwrap();
     for (counts, first_raw, final_raw, final_speed) in [
         (512, 5703, 5703, 8752),
         (256, 5687, 5572, 8718),
         (768, 5736, 5834, 8795),
     ] {
-        let mut s = dyno(150, 1600);
-        ask(&mut s, json!({"cmd":"charge_feedback","crank":0,"sync":6}));
+        let mut s = stock();
         ask(
             &mut s,
-            json!({"cmd":"watch","addr":"0x0156","len":2,"on":"write",
-                            "condition":"bank==0 && pc==0x4FEA"}),
+            json!({"cmd":"charge_engine","engine":ENGINE,"cell":DATA.loaded_cell()}),
         );
-        for _ in 0..10 {
-            let r = ask(&mut s, json!({"cmd":"run","instructions":300000}));
-            assert_eq!(r["stop"]["by"], "0:0x4FE7");
+        for cmd in plan["stimulus"].as_array().unwrap() {
+            let reply = ask(&mut s, cmd.clone());
+            if cmd["cmd"] == "run" {
+                assert_eq!(reply["stop"]["addr"], "8:0x6A74");
+            }
         }
-        let before = ask(&mut s, json!({"cmd":"charge"}));
+        ask(&mut s, plan["feedback"].clone());
+        ask(&mut s, plan["observe"].clone());
+        let sample = |s: &mut Session| {
+            let r = ask(s, plan["sample"][0].clone());
+            assert_eq!(r["stop"]["by"], "0:0x4FE7");
+            ask(s, plan["sample"][1].clone())
+        };
+        let after = plan["after"].as_u64().unwrap();
+        for n in 1..after {
+            assert_eq!(sample(&mut s)["publications"], n);
+        }
+        let before = sample(&mut s);
         assert_eq!(before["publications"], 10);
         assert_eq!(before["fill"]["raw"], 5703);
         assert_eq!(before["feedback_active"], true);
         assert_eq!(before["shaft"]["status"], "running");
         assert_eq!(read(&mut s, "word[0x0142]"), 32768.0);
-        let input = ask(&mut s, json!({"cmd":"set_ad","channel":8,"counts":counts}));
+        let mut step = plan["step"].clone();
+        step["counts"] = json!(counts);
+        let input = ask(&mut s, step);
         assert_eq!(input["applied"], true);
-        for n in 11..=46 {
-            let r = ask(&mut s, json!({"cmd":"run","instructions":200000}));
-            assert_eq!(r["stop"]["by"], "0:0x4FE7");
-            let q = ask(&mut s, json!({"cmd":"charge"}));
+        for n in after + 1..=plan["samples"].as_u64().unwrap() {
+            let q = sample(&mut s);
             let f = &q["fill"];
             let raw = f["raw"].as_u64().unwrap();
             assert_eq!(q["publications"], n);

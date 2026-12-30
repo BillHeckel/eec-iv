@@ -65,11 +65,11 @@ fn plant(s: &Session) -> &eec_emu::charge::ChargePlant {
 }
 
 const ENGINE: &str = include_str!("../definitions/engines/ford-modular-5.4-sohc-3v.toml");
-const CELL: &str = include_str!("../../research/09-calibrations/ODAL1FA/cell.toml");
-const SHAFT: &str = include_str!("../../research/09-calibrations/ODAL1FA/shaft.toml");
+mod charge_data;
+use charge_data::Scenario;
+const V8: Scenario = Scenario(concat!(env!("CARGO_MANIFEST_DIR"), "/../research/09-calibrations/ODAL1FA"));
+const V6: Scenario = Scenario(concat!(env!("CARGO_MANIFEST_DIR"), "/../research/09-calibrations/BWAK3N2"));
 const V6_ENGINE: &str = include_str!("../definitions/engines/ford-duratec-3.5-24v-v6.toml");
-const V6_CELL: &str = include_str!("../../research/09-calibrations/BWAK3N2/cell.toml");
-const V6_SHAFT: &str = include_str!("../../research/09-calibrations/BWAK3N2/shaft.toml");
 
 fn six_cylinder(raw: u16, reference: u16, tail: &[u8]) -> Session {
     // Retain this generated program's own clock, mass and speed scales.
@@ -81,7 +81,7 @@ fn v6_model((mut s, text): (Session, String)) -> Session {
         .replace("valves_per_cylinder = 2", "valves_per_cylinder = 4");
     s.execute(Command::ChargePlant { profile: Some(profile) }).unwrap();
     s.execute(Command::ChargeEngine {
-        engine: V6_ENGINE.into(), cell: format!("{V6_CELL}\n{V6_SHAFT}"),
+        engine: V6_ENGINE.into(), cell: V6.loaded_cell(),
     }).unwrap();
     s
 }
@@ -144,13 +144,13 @@ fn six_cylinder_shaft_latches_each_mass_until_the_next_120_degree_boundary() {
     let before = s.execute(Command::Charge).unwrap();
     // Do not silently select an incompatible engine or drop existing motion.
     for engine in [ENGINE.to_string(), V6_ENGINE.replace("v = 4,", "v = 3,")] {
-        assert!(s.execute(Command::ChargeEngine { engine, cell: V6_CELL.into() }).is_err());
+        assert!(s.execute(Command::ChargeEngine { engine, cell: V6.cell() }).is_err());
         assert_eq!(s.execute(Command::Charge).unwrap(), before);
     }
 }
 
 fn cell_session(raw: u16, reference: u16, speed: u16) -> Session {
-    configured(raw, reference, speed, true, CELL.into())
+    configured(raw, reference, speed, true, V8.cell())
 }
 
 fn configured(raw: u16, reference: u16, speed: u16, repeat: bool, cell: String) -> Session {
@@ -165,7 +165,7 @@ fn model((mut s, text): (Session, String), cell: String) -> Session {
 }
 
 fn shaft(raw: u16, repeat: bool, load: u32) -> Session {
-    let cell = format!("{CELL}\n{SHAFT}").replace("load_nm = 200", &format!("load_nm = {load}"));
+    let cell = V8.loaded_cell().replace("load_nm = 200", &format!("load_nm = {load}"));
     configured(raw, 1200, 2400, repeat, cell)
 }
 
@@ -313,7 +313,7 @@ fn feedback_requires_exclusive_compatible_seeds_and_detaches_cleanly() {
         arm(), Command::SetHsiWave { pin: 3, hz: 0.0 },
         Command::SetPipRpm { rpm: 500.0, pips_per_rev: None },
         Command::SetHsiPulse { pin: 0, high_states: 40000, low_states: 50000 },
-        Command::ChargeEngine { engine: ENGINE.into(), cell: CELL.into() },
+        Command::ChargeEngine { engine: ENGINE.into(), cell: V8.cell() },
     ] {
         assert!(s.execute(cmd).is_err());
         assert_eq!(s.log().len(), n);
@@ -335,7 +335,7 @@ fn feedback_cancels_pending_edges_on_speed_loss_and_stall() {
     // again. No external change to controller memory.
     let zero_speed = with_tail(1000, 1200, 8, 2400, &[0xa1, 0, 0, 0x36, 0x27, 0xf7]);
     for (mut s, status) in [
-        (model(zero_speed, format!("{CELL}\n{SHAFT}")), ShaftStatus::LostSignal),
+        (model(zero_speed, V8.loaded_cell()), ShaftStatus::LostSignal),
         (shaft(0, true, 5000), ShaftStatus::Stalled),
     ] {
         seed(&mut s, 7, 4);
@@ -472,7 +472,7 @@ fn stale_stall_and_limit_freeze_instead_of_reseeding() {
     assert!((initial.kinetic_j + stop.brake_j - stop.load_j).abs() < 1e-8);
     run(&mut s, 50);
     assert_eq!(plant(&s).shaft().unwrap(), stop);
-    let mut s = configured(1000, 1200, 2400, true, format!("{CELL}\n{SHAFT}").replace("max_rpm = 6000", "max_rpm = 1201"));
+    let mut s = configured(1000, 1200, 2400, true, V8.loaded_cell().replace("max_rpm = 6000", "max_rpm = 1201"));
     seconds(&mut s, 0.01);
     let limit = plant(&s).shaft().unwrap();
     assert_eq!(limit.status, ShaftStatus::Limit);
@@ -482,12 +482,13 @@ fn stale_stall_and_limit_freeze_instead_of_reseeding() {
 
 #[test]
 fn reject_bad_shaft_atomically_and_do_not_start_at_zero_speed() {
-    let mut s = configured(1000, 1200, 0, true, format!("{CELL}\n{SHAFT}"));
+    let mut s = configured(1000, 1200, 0, true, V8.loaded_cell());
     run(&mut s, 500);
     assert!(plant(&s).shaft_scenario().is_some() && plant(&s).shaft().is_none());
     let before = s.execute(Command::Charge).unwrap();
-    for bad in [SHAFT.replace("= 1.0", "= 0"), SHAFT.replace("= 200", "= -1"), format!("{SHAFT}\nrpm = 1200")] {
-        assert!(s.execute(Command::ChargeEngine { engine: ENGINE.into(), cell: format!("{CELL}\n{bad}") }).is_err());
+    let shaft = V8.shaft();
+    for bad in [shaft.replace("= 1.0", "= 0"), shaft.replace("= 200", "= -1"), format!("{shaft}\nrpm = 1200")] {
+        assert!(s.execute(Command::ChargeEngine { engine: ENGINE.into(), cell: format!("{}\n{bad}", V8.cell()) }).is_err());
     }
     assert_eq!(s.execute(Command::Charge).unwrap(), before);
 }
@@ -535,10 +536,10 @@ fn conditional_only_while_fresh_and_rotating() {
     assert_eq!(s.execute(Command::Charge).unwrap(), obs);
     let n = s.log().len();
     for (engine, cell) in [
-        (ENGINE.replace("90.2208", "100"), CELL.into()),
-        (ENGINE.replace("v = 3,", "v = 4,"), CELL.into()),
-        (ENGINE.into(), CELL.replace("lambda = 1.0", "lambda = 0")),
-        (ENGINE.into(), format!("{CELL}\nm_air = 1")),
+        (ENGINE.replace("90.2208", "100"), V8.cell()),
+        (ENGINE.replace("v = 3,", "v = 4,"), V8.cell()),
+        (ENGINE.into(), V8.cell().replace("lambda = 1.0", "lambda = 0")),
+        (ENGINE.into(), format!("{}\nm_air = 1", V8.cell())),
         (ENGINE.into(), " ".repeat(16385)),
     ] {
         assert!(s.execute(Command::ChargeEngine { engine, cell }).is_err());
@@ -551,7 +552,7 @@ fn conditional_only_while_fresh_and_rotating() {
 fn fresh_fill_after_a_gap_does_not_restart_the_shaft() {
     // Deliberately shorter than one lap of this generated loop. A later
     // store can support a point but cannot reconstruct the missing motion.
-    let cell = format!("{CELL}\n{SHAFT}").replace("max_age_ms = 50", "max_age_ms = 0.001");
+    let cell = V8.loaded_cell().replace("max_age_ms = 50", "max_age_ms = 0.001");
     let mut s = configured(1000, 1200, 2400, true, cell);
     assert_eq!(plant(&s).max_age_states(), Some(6));
     run(&mut s, 3);
