@@ -180,6 +180,7 @@ fn every_command_round_trips_through_json() {
             C::Run(eec_emu::session::RunLength::Seconds(_)) => "run seconds",
             C::Run(eec_emu::session::RunLength::Instructions(_)) => "run instructions",
             C::SetAd { .. } => "set_ad",
+            C::SetExt { .. } => "set_ext",
             C::SetHsi { .. } => "set_hsi",
             C::SetLsi { .. } => "set_lsi",
             C::SetTransponder { .. } => "set_transponder",
@@ -322,6 +323,7 @@ fn every_command_round_trips_through_json() {
         json!({"cmd":"run","seconds":1.0e-7}),
         json!({"cmd":"run","instructions":12345}),
         json!({"cmd":"set_ad","channel":"0xC","counts":1023}),
+        json!({"cmd":"set_ext","channel":31,"counts":65535}),
         json!({"cmd":"set_hsi","pins":"0xF7"}),
         json!({"cmd":"set_lsi","lsi_model":"fixed:FF,00,7F,01"}),
         json!({"cmd":"set_transponder","transponder":"none"}),
@@ -521,7 +523,7 @@ fn every_command_round_trips_through_json() {
         // Canonical: writing it again gives the same JSON.
         assert_eq!(command_json(&c2), back);
     }
-    assert_eq!(seen.len(), 127, "a sample for every command variant: {seen:?}");
+    assert_eq!(seen.len(), 128, "a sample for every command variant: {seen:?}");
     // Every command in the table has a sample, and the samples use every field it lists.
     for spec in COMMANDS.iter().filter(|c| c.name != "help") {
         for f in spec.fields {

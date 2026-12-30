@@ -698,6 +698,7 @@ impl Session {
             Command::Phase { history } => self.phase_cmd(history),
             Command::Run(len) => self.run(len),
             Command::SetAd { channel, counts } => self.set_ad(channel, counts),
+            Command::SetExt { channel, counts } => self.set_ext(channel, counts),
             Command::SetHsi { pins } => self.set_hsi(pins),
             Command::SetLsi { model } => self.set_lsi(model),
             Command::StopHlosWrites { on } => self.stop_hlos_writes(on).map_err(String::from),
@@ -1672,6 +1673,18 @@ impl Session {
 
     // -------------------------------------------------------------------------- inputs
 
+    fn set_ext(&mut self, channel: u8, counts: u16) -> Response {
+        let ch = usize::from(channel);
+        check(ch < crate::bus65::CONVERTER_CHANNELS, || "set_ext: channel must be 0-31".into())?;
+        let st = self.st_mut();
+        check(st.cpu.bus.x65.is_some(), || "set_ext: the 8061 has no external converter".into())?;
+        let owned = st.plant.owned_ext() >> ch & 1 != 0;
+        st.inputs.ext[ch] = Some(counts);
+        apply_inputs(st);
+        let seen = crate::ledger::AnalogIn::Ext(ch).seen(&st.cpu);
+        Ok(map([("channel", channel.into()), ("counts", counts.into()), ("applied", (!owned).into()), ("seen", seen.into())]))
+    }
+
     fn set_ad(&mut self, channel: u8, counts: u16) -> Response {
         check(channel < 16, || "channel must be 0-15".into())?;
         check(counts <= 1023, || "counts must be 0-1023 (10-bit A/D)".into())?;
@@ -1798,8 +1811,14 @@ impl Session {
             .collect();
         let ports: Vec<Value> = st.cpu.bus.input_ports.iter().map(|&(a, v)| map([("addr", hex(a)), ("value", v.into())])).collect();
         let i = &st.inputs;
+        let converter = st.cpu.bus.x65.as_deref().map_or(Value::Null, |x| {
+            let seen: Vec<u16> = (0..x.converter.len()).map(|n| x.converter_seen(n)).collect();
+            let requested = i.ext.iter().map(|v| v.map_or(Value::Null, Value::from)).collect();
+            map([("seen", seen.into()), ("requested", Value::List(requested)), ("owned", st.plant.owned_ext().into())])
+        });
         map([
             ("plant", st.plant.kind().name().into()),
+            ("converter", converter),
             ("ad", p.ad_inputs.to_vec().into()),
             ("ad_set", i.ad.to_vec().into()),
             ("owned_ad", st.plant.owned_ad().into()),

@@ -141,6 +141,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         about: "Sets an A/D input (10-bit counts).",
         fields: &[f("channel", "integer 0-15", Required, "A/D channel"), f("counts", "integer 0-1023", Required, "the reading")],
     },
+    CommandSpec {
+        name: "set_ext",
+        about: "Sets an 8065 external converter input, not an on-chip A/D channel.",
+        fields: &[f("channel", "integer 0-31", Required, "converter channel"), f("counts", "integer 0-65535", Required, "raw converter word")],
+    },
     CommandSpec { name: "set_hsi", about: "Sets the HSI pin levels (bit n = HSIn, 1 = high).", fields: &[f("pins", "integer 0-255", Required, "pin levels")] },
     CommandSpec {
         name: "set_lsi",
@@ -616,7 +621,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "probe",
         about: "An A/B experiment from the machine as it is: runs seconds as it is and again after the change commands, and gives each watch expression in both runs. The machine is left as it was.",
         fields: &[
-            f("change", "list of requests (poke_cal, set_ad, set_hsi, set_pip_rpm, set_hsi_wave, set_hsi_pulse, write_ram, engine)", Required, "applied to the second run only"),
+            f("change", "list of requests (poke_cal, set_ad, set_ext, set_hsi, set_pip_rpm, set_hsi_wave, set_hsi_pulse, write_ram, engine)", Required, "applied to the second run only"),
             f("watch", "list of expressions", Required, "e.g. \"ram.saftot\""),
             f("seconds", "number, more than 0, at most 3600", Optional, "default 2"),
         ],
@@ -1239,6 +1244,7 @@ pub fn parse_command(request: &Json, base: &Path) -> Result<Command, String> {
             }
         }
         "set_ad" => Command::SetAd { channel: a.req("channel", |v| ranged(v, 0, 15))?, counts: a.req("counts", |v| ranged(v, 0, 1023))? },
+        "set_ext" => Command::SetExt { channel: a.req("channel", |v| ranged(v, 0, 31))?, counts: a.req("counts", |v| ranged(v, 0, 65535))? },
         "set_hsi" => Command::SetHsi { pins: a.req("pins", byte)? },
         "stop_hlos_writes" => Command::StopHlosWrites { on: a.req("on", boolean)? },
         "stored_codes" => Command::StoredCodes,
@@ -2013,6 +2019,8 @@ mod tests {
             (json!({"cmd":"read","adr":1}), "missing 'addr'"),
             (json!({"cmd":"info","bogus":1}), "unknown field(s) bogus"),
             (json!({"cmd":"set_ad","channel":3,"counts":2000}), "0 to 1023"),
+            (json!({"cmd":"set_ext","channel":32,"counts":1}), "0 to 31"),
+            (json!({"cmd":"set_ext","channel":0,"counts":65536}), "0 to 65535"),
             (json!({"cmd":"poke_cal","addr":1,"bytes":"123"}), "hex digit pairs"),
             (json!({"cmd":"fly"}), "unknown command 'fly'"),
             (json!({"seconds":1}), "missing \"cmd\""),

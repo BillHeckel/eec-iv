@@ -43,6 +43,18 @@ pub enum Plant {
 }
 
 impl Plant {
+    /// The external converter is distinct from the on-chip A/D. The bench sets
+    /// initial values but does not continuously drive converter channels.
+    pub fn owned_ext(&self) -> u32 {
+        let Plant::Engine(e) = self else { return 0 };
+        // Gate: CONSUMERS[engine] "EngineSim::for_ledger".
+        let p = e.cfg.ledger.engine();
+        p.inputs.held.iter().chain(&p.inputs.held_running).fold(p.driven_ext, |mask, &(pin, _)| match pin {
+            Pin::Ext(n) => mask | (1 << n),
+            _ => mask,
+        })
+    }
+
     pub fn kind(&self) -> PlantKind {
         match self {
             Plant::None => PlantKind::None,
@@ -165,6 +177,8 @@ impl InputModel for Plant {
 pub struct Inputs {
     /// A/D counts per channel (0-1023). Channels the plant drives ignore their entry.
     pub ad: [u16; 16],
+    /// External converter words. None leaves the channel at the board or bench default.
+    pub ext: [Option<u16>; crate::bus65::CONVERTER_CHANNELS],
     /// HSI pin levels (bit n = HSIn, 1 = high). Pins a generator or the plant drives ignore it.
     pub hsi: u8,
     /// Frequency per HSI pin, Hz; 0 = off. Pin 0 is PIP (`set_pip_rpm`).
@@ -187,7 +201,7 @@ pub struct Inputs {
 impl Default for Inputs {
     fn default() -> Inputs {
         // The power-on values of `Periph` (A/D mid-scale, every pin high).
-        Inputs { ad: [0x200; 16], hsi: 0xFF, wave_hz: [0.0; 8], pulse_states: [None; 8], pips_per_rev: default_pips_per_rev(), ad_set: 0, hsi_set: false, ad_hold: None, sti_grounded: false }
+        Inputs { ad: [0x200; 16], ext: [None; crate::bus65::CONVERTER_CHANNELS], hsi: 0xFF, wave_hz: [0.0; 8], pulse_states: [None; 8], pips_per_rev: default_pips_per_rev(), ad_set: 0, hsi_set: false, ad_hold: None, sti_grounded: false }
     }
 }
 
@@ -618,6 +632,14 @@ pub fn generator_pins(st: &Runtime) -> u8 {
 /// rest-low lines are its own (`BenchPlant::owned_hsi`), so they are left to it. With unchanged
 /// inputs it changes nothing.
 pub fn apply_inputs(st: &mut Runtime) {
+    if st.cpu.bus.x65.is_some() {
+        let owned = st.plant.owned_ext();
+        for (ch, &setting) in st.inputs.ext.iter().enumerate() {
+            if let Some(word) = setting.filter(|_| owned >> ch & 1 == 0) {
+                crate::ledger::AnalogIn::Ext(ch).put(&mut st.cpu, word);
+            }
+        }
+    }
     let owned_ad = st.plant.owned_ad();
     let owned_hsi = st.plant.owned_hsi();
     let mut want_half = [0u64; 8];

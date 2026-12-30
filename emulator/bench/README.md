@@ -113,7 +113,7 @@ log: rerun the log to reproduce it (see "Command log and replay").
 - **The image and edits.** The loaded file is never modified. `poke_cal` changes ROM bytes in the
   emulator and records each change (old and new bytes) so it can be listed and undone. A `reset`
   rebuilds the machine from the file and re-applies the edits.
-- **Inputs.** `set_ad`, `set_hsi`, `set_pip_rpm`, `set_hsi_wave` and `set_hsi_pulse` set what the module's pins
+- **Inputs.** `set_ad`, `set_ext`, `set_hsi`, `set_pip_rpm`, `set_hsi_wave` and `set_hsi_pulse` set what the module's pins
   see, and `inputs` reads them back. They survive `reset` and `key_cycle`.
 - **Outputs.** The session keeps the most recent 16,384 LSO port changes and 16,384 HSO commands
   (since the last load, reset or key cycle). `outputs` returns them, so a strategy with no engine
@@ -451,6 +451,29 @@ A9L channel names: 0 TAR, 1 VCAL, 2 VPWR, 3 OCC, 4 SCCS, 5 EGO2, 6 MAF, 7 TP, 8 
 {"ok":true,"cmd":"set_ad","channel":1,"counts":600,"applied":true,"note":null}
 ```
 
+### set_ext
+
+Drive one channel of the **8065 external converter** with a raw word. This
+is separate from the on-chip A/D, even when the channel numbers match.
+The converter starts at zero on an unprofiled board. No ledger is needed.
+
+```json
+{"cmd":"set_ext","channel":5,"counts":13345}
+{"ok":true,"cmd":"set_ext","channel":5,"counts":13345,"applied":true,"seen":13345}
+```
+
+- `channel` is 0 through 31. `counts` is 0 through 65535. There is no
+  implicit shift or voltage conversion. The 8061 rejects this command.
+- `applied` is false if the engine owns the channel. The request is kept
+  until the plant releases it. `seen` is the converter input after any
+  wire fault, not the last value read by the CPU.
+- The module must still select that channel and wait for expander
+  refresh. The default loopback model delivers the word through LSI C:B;
+  a fixed or echo model does not. This command never changes the LSI model.
+- A reset preserves the request. A snapshot includes it, and a new load
+  clears it. Use `inputs` for readback and a watch to verify the actual
+  consumer. The command also works as a `probe` change.
+
 ### set_hsi
 
 Sets the HSI input pin levels as one byte: bit n is HSIn, and 1 means high. The default is 0xFF.
@@ -541,6 +564,7 @@ Reads the inputs back: what you set, and what the module sees now. It takes no f
 | `plant` | the plant |
 | `ad` | the 16 A/D inputs as the module sees them (the plant's values on channels it drives) |
 | `ad_set` | the 16 values you set |
+| `converter` | On 8065, `requested` (32 words, null if unset), `seen` (32 fault-adjusted words) and `owned` (engine channel mask). Null on 8061. |
 | `owned_ad`, `owned_hsi` | channels and pins the plant drives (bit n = n) |
 | `hsi_pins`, `hsi_set` | the HSI pin levels now, and the levels you set |
 | `pip_rpm`, `pips_per_rev` | the PIP wave you set, as RPM |
@@ -1332,7 +1356,7 @@ The definition loop as commands (`src/census.rs`, `docs/plans/analysis-workbench
 | Request | Fields | Returns |
 |---|---|---|
 | `census` | `wiring`, `conditions` (default all of the plant's), `plant` (`bench`, `engine` or `both`; default `bench`), `heat` (default false) | `strategy`, `plant`, `heat_bytes` (with `heat`: bytes the conditions read), `conditions`, `read`, `gated`, `gated_unknown_address`, `rules` (`rule`, `stub`, `matches`, `mismatches`, `used`), `rows` (`addr`, `kind`, `dims`, `entry`, `read`, `conditions`, `returns`, `stubs`, `region` such as `Rf4+0x1E6`, `count`, `stores`, `call_sites`, `reason`), and `tsv`: the rows in the hand-made census.tsv columns plus `call_sites` (`hint` and `batch` left empty for the author) |
-| `probe` | `change` (requests: `poke_cal`, `set_ad`, `set_hsi`, `set_pip_rpm`, `set_hsi_wave`, `set_hsi_pulse`, `write_ram`, `engine`), `watch` (expressions), `seconds` (default 2) | `watch`: `expr`, `base`, `changed`, `delta` |
+| `probe` | `change` (requests: `poke_cal`, `set_ad`, `set_ext`, `set_hsi`, `set_pip_rpm`, `set_hsi_wave`, `set_hsi_pulse`, `write_ram`, `engine`), `watch` (expressions), `seconds` (default 2) | `watch`: `expr`, `base`, `changed`, `delta` |
 | `sweep` | `channel`, `from`, `to` (counts), `steps` (default 8), `watch`, `seconds` per step (default 1) | `counts`, `fits`: `expr`, `values`, `slope`, `intercept`, `max_residual` |
 | `axis` | `addr` (a table read since the load; `bank:addr` on an 8065) | `rows`, `cols`, `axes`: `axis` (`row`, `column`), `normaliser`, `entry`, `candidates`, `ambiguous`, `y_per_index`, `position`, `normaliser_now`, `breakpoints_raw`, `breakpoints` (in the curve's units) |
 

@@ -206,6 +206,8 @@ pub enum Command {
     Phase { history: bool },
     Run(RunLength),
     SetAd { channel: u8, counts: u16 },
+    /// The external converter behind the 8065 I/O expander, not the on-chip A/D.
+    SetExt { channel: u8, counts: u16 },
     SetHsi { pins: u8 },
     /// The I/O expander's input model on an 8065 image (`loopback`, the default; `echo`;
     /// `fixed:AA,BB,CC,DD`). A host setting, not a ROM fact (EEC-V build plan D7).
@@ -678,7 +680,7 @@ impl Command {
             }
             Command::Run(RunLength::Seconds(s)) => put("seconds", Value::Num(*s)),
             Command::Run(RunLength::Instructions(n)) => put("instructions", (*n).into()),
-            Command::SetAd { channel, counts } => {
+            Command::SetAd { channel, counts } | Command::SetExt { channel, counts } => {
                 put("channel", (*channel).into());
                 put("counts", (*counts).into());
             }
@@ -1201,6 +1203,7 @@ impl Command {
             | Command::Key { .. }
             | Command::Run(_)
             | Command::SetAd { .. }
+            | Command::SetExt { .. }
             | Command::FaultAdd { .. }
             | Command::FaultClear { .. }
             | Command::SetHsi { .. }
@@ -1265,6 +1268,7 @@ impl Command {
             Command::Phase { .. } => "phase",
             Command::Run(_) => "run",
             Command::SetAd { .. } => "set_ad",
+            Command::SetExt { .. } => "set_ext",
             Command::SetHsi { .. } => "set_hsi",
             Command::SetLsi { .. } => "set_lsi",
             Command::SetTransponder { .. } => "set_transponder",

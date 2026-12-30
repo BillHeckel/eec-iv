@@ -55,6 +55,8 @@ loads. These are reset observations only, not validation of engine operation.
 For R1, see [AOL3 foreground charge and the background copy](CRAJ0/charge.md).
 For R2 through R5, see [BWAK3N2 charge selection and publication](BWAK3N2-observations.md).
 For R6, see [ODAL1FA input, charge and monitor checks](ODAL1FA-observations.md).
+For the shared arithmetic and independent scale checks, see
+[Metered air, selected fill and background flow](8065-charge-scale.md).
 
 ## Checking a PC outside the static walk
 

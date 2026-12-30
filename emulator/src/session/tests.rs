@@ -281,6 +281,84 @@ fn square_waves_and_the_inputs_readback() {
 }
 
 #[test]
+fn converter_inputs_survive_reset_but_not_a_new_load() {
+    let mut s = loaded();
+    let set = |channel, counts| Command::SetExt { channel, counts };
+    assert!(s.execute(set(0, 1)).unwrap_err().contains("8061"));
+    assert_eq!(s.execute(Command::Inputs).unwrap().get("converter"), Some(&Value::Null));
+    let load = || Command::Load {
+        path: "fixture".into(), image: vec![0xff; 0x40000],
+        layout: Some(BankLayout { map: vec![0, 1, 8, 9], short: None }),
+    };
+    s.execute(load()).unwrap();
+    let log = s.log().to_vec();
+    assert!(s.execute(set(32, 1)).is_err());
+    assert_eq!(s.log(), log);
+    s.execute(set(0, 0)).unwrap();
+    let r = s.execute(set(31, u16::MAX)).unwrap();
+    assert_eq!(r.get("seen"), Some(&Value::Int(65535)));
+    assert_eq!(r.get("applied"), Some(&Value::Bool(true)));
+    assert_eq!(s.log().last().unwrap().get("cmd").and_then(Value::as_str), Some("set_ext"));
+    let before = s.execute(Command::Inputs).unwrap();
+    let requests = before.get("converter").unwrap().get("requested").unwrap().as_list().unwrap();
+    assert_eq!(requests[0], Value::Int(0));
+    assert_eq!(requests[1], Value::Null);
+    assert_eq!(requests[31], Value::Int(65535));
+    s.execute(Command::Snapshot { name: "held".into() }).unwrap();
+    s.execute(set(31, 1)).unwrap();
+    s.execute(Command::Restore { name: "held".into() }).unwrap();
+    assert_eq!(s.execute(Command::Inputs).unwrap(), before);
+    s.execute(Command::Reset).unwrap();
+    assert_eq!(s.execute(Command::Inputs).unwrap(), before);
+    s.execute(load()).unwrap();
+    assert_eq!(s.cpu().unwrap().bus.x65.as_ref().unwrap().converter[31], 0);
+    assert_eq!(s.st().inputs.ext[31], None);
+}
+
+#[test]
+fn converter_goes_through_the_expander_and_respects_wire_faults() {
+    use crate::faults::{Clear, FaultKind, FaultSpec, FaultTarget};
+    use crate::ledger::AnalogIn;
+    // Synthetic fixture: the module requests channel five, then waits for refresh.
+    let mut image = vec![0xff; 0x36000];
+    image[0x28000..0x28003].copy_from_slice(&[0xb1, 0x45, 0x15]);
+    let layout = BankLayout { map: vec![0, 1, 9, 8], short: Some(1) };
+    let mut s = Session::new();
+    s.execute(Command::Load { path: "expander".into(), image, layout: Some(layout) }).unwrap();
+    let set = |counts| Command::SetExt { channel: 5, counts };
+    let read = |s: &Session| {
+        let lsi = s.cpu().unwrap().bus.x65.as_ref().unwrap().lsi_in;
+        u16::from_le_bytes([lsi[1], lsi[2]])
+    };
+    let refresh = Command::Run(RunLength::Instructions(24));
+    s.execute(Command::SetAd { channel: 5, counts: 987 }).unwrap();
+    s.execute(set(0x3421)).unwrap();
+    assert_eq!(read(&s), 0);
+    s.execute(refresh.clone()).unwrap();
+    assert_eq!(read(&s), 0x3421);
+    assert_eq!(s.cpu().unwrap().bus.periph.ad_inputs[5], 987);
+    let probe = s.execute(Command::Probe {
+        change: vec![set(0x3254)], watch: vec!["byte[0x17]+256*byte[0x19]".into()], seconds: 0.0001,
+    }).unwrap();
+    let row = &probe.get("watch").unwrap().as_list().unwrap()[0];
+    assert_eq!(row.get("base").and_then(Value::as_f64), Some(0x3421 as f64));
+    assert_eq!(row.get("changed").and_then(Value::as_f64), Some(0x3254 as f64));
+    assert_eq!(read(&s), 0x3421);
+    let spec = FaultSpec {
+        target: FaultTarget::Raw(AnalogIn::Ext(5)), kind: FaultKind::Counts(700),
+        at_s: None, for_s: None, label: None,
+    };
+    s.execute(Command::FaultAdd { spec }).unwrap();
+    assert_eq!(s.execute(set(42)).unwrap().get("seen"), Some(&Value::Int(700)));
+    s.execute(refresh.clone()).unwrap();
+    assert_eq!(read(&s), 700);
+    s.execute(Command::FaultClear { which: Clear::All }).unwrap();
+    s.execute(refresh).unwrap();
+    assert_eq!(read(&s), 42);
+    assert_eq!(s.execute(Command::Info).unwrap().get("edits"), Some(&Value::Int(0)));
+}
+
+#[test]
 fn input_pulse_edges_readback_and_replacement() {
     let mut s = loaded();
     let pulse = Command::SetHsiPulse { pin: 3, high_states: 750, low_states: 250 };

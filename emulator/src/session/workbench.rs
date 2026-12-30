@@ -312,7 +312,7 @@ impl Session {
         check(!change.is_empty(), || "give at least one change command".into())?;
         for c in &change {
             check(
-                matches!(c, Command::PokeCal { .. } | Command::SetAd { .. } | Command::SetHsi { .. } | Command::SetPipRpm { .. } | Command::SetHsiWave { .. } | Command::SetHsiPulse { .. } | Command::WriteRam { .. } | Command::Engine(_)),
+                matches!(c, Command::PokeCal { .. } | Command::SetAd { .. } | Command::SetExt { .. } | Command::SetHsi { .. } | Command::SetPipRpm { .. } | Command::SetHsiWave { .. } | Command::SetHsiPulse { .. } | Command::WriteRam { .. } | Command::Engine(_)),
                 || format!("a probe changes inputs, RAM or calibration, not '{}'", c.name()),
             )?;
         }
