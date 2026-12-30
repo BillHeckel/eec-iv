@@ -403,7 +403,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "disassemble",
         about: "Disassembles instructions (SAD listing syntax).",
-        fields: &[f("addr", ADDR, Required, "start"), f("count", "integer 1-1000", Optional, "instructions; default 20")],
+        fields: &[f("addr", BANK_ADDR, Required, "start; default ROM bank 8 on an 8065"), f("count", "integer 1-1000", Optional, "instructions; default 20")],
     },
     CommandSpec {
         name: "program",
@@ -1446,7 +1446,7 @@ pub fn parse_command(request: &Json, base: &Path) -> Result<Command, String> {
             x_signed: a.opt("x_signed", boolean)?.unwrap_or(false),
             y_signed: a.opt("y_signed", boolean)?.unwrap_or(false),
         },
-        "disassemble" => Command::Disassemble { addr: a.req("addr", addr)?, count: a.opt("count", u16v)?.unwrap_or(20) },
+        "disassemble" => Command::Disassemble { addr: a.req("addr", bank_addr)?, count: a.opt("count", u16v)?.unwrap_or(20) },
         "program" => Command::Program,
         "functions" => Command::Functions,
         "function" => Command::Function { addr: a.req("addr", bank_addr)? },
@@ -1884,6 +1884,16 @@ mod tests {
         let ok = log.replace(r#""truncated":true"#, r#""truncated":false"#);
         let r = replay(&mut s, ok.as_bytes(), &mut Vec::new(), Path::new(".")).unwrap();
         assert_eq!((r.responses, r.errors), (0, 0));
+    }
+
+    #[test]
+    fn disassemble_preserves_the_requested_bank_in_the_command_log() {
+        let req = json!({"cmd":"disassemble","addr":"9:0x2345","count":3});
+        let c = parse(req.clone()).unwrap();
+        assert_eq!(c, Command::Disassemble { addr: Addr::banked(9, 0x2345), count: 3 });
+        assert_eq!(command_json(&c), req);
+        assert_eq!(parse(json!({"cmd":"disassemble","addr":8192})), Ok(Command::Disassemble { addr: Addr::plain(0x2000), count: 20 }));
+        assert!(parse(json!({"cmd":"disassemble","addr":"16:0x2345"})).is_err());
     }
 
     #[test]

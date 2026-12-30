@@ -309,7 +309,8 @@ pub enum Command {
     Definition,
     TableCells { addr: u16, rows: u16, cols: u16, signed: bool },
     FunctionPoints { addr: u16, word: bool, x_signed: bool, y_signed: bool },
-    Disassemble { addr: u16, count: u16 },
+    /// Linear decoding in one bank. Plain ROM addresses select the boot bank on an 8065.
+    Disassemble { addr: Addr, count: u16 },
     /// The program database's summary (`crate::program`, analysis-workbench.md AN0): counts,
     /// base registers, lookup routines and roots, on an 8061 or an 8065 image.
     Program,
@@ -844,7 +845,7 @@ impl Command {
                 put("y_signed", (*y_signed).into());
             }
             Command::Disassemble { addr, count } => {
-                put("addr", hex(*addr));
+                put("addr", addr.to_string().into());
                 put("count", (*count).into());
             }
             Command::Function { addr } => put("addr", addr.to_string().into()),

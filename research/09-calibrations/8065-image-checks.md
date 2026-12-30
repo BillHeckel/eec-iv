@@ -51,3 +51,69 @@ Require a watchpoint stop and verify its writer as well as the evaluated
 word. The instruction limit is a safety bound, not the observation point.
 Use the selector, register and value in the corresponding row for the other
 loads. These are reset observations only, not validation of engine operation.
+
+## Timer consumers and nominal rates
+
+**FACT (T1 through T6).** Using the same numbering as R1 through R6, each
+image was loaded afresh without ledgers. Two-byte read watches on the two
+delay words identified the following readers. Offsets are hexadecimal;
+tick counts are decimal. The repeated BWAK result is from four individual
+loads, not a projection from the stock file.
+
+| Runs | Short delay: word, ticks, reader | Longer delay: word, ticks, recurring reader | Initial long-delay reader |
+|---|---|---|---|
+| T1 AOL3 | 1:960A, 218, 0:2428 | 1:964C, 1750, 0:218B | 8:25D3 |
+| T2 to T5 BWAK3N2 | 1:B20E, 250, 0:2F6E | 1:B256, 2000, 0:2F5C | 8:258D |
+| T6 ODAL1FA | 1:AB22, 281, 0:2A5C | 1:AB6A, 2250, 0:2A4C | 8:25B3 |
+
+The short request on AOL3 uses a [saved sample](CRAJ0/technical-notes.md#timer-scale-and-scheduling).
+The BWAK and ODAL recurring requests add both delays to the live timer.
+These are requested offsets, not measurements of interrupt intervals.
+
+### BWAK elapsed-time conversion
+
+**FACT (D2 through D5).** In all four images the selected record's divisor
+is at **+30**, not +06. The word at 1:B1E8 is 31250 decimal. At 8:2DE2
+through 8:2DFE the routine samples the timer, checks that its upper byte
+did not change, subtracts the saved reference, shifts the delta left seven
+bits and divides by that word. The quotient is stored at 01AC by 8:2E02.
+The remainder is rounded back to ticks by adding 64 then shifting right
+seven before the reference is updated at 8:2E13 and 8:2E17. Discarding
+this correction would lose fractional time between updates.
+
+The accumulator at 125E is updated at 8:2E55. Its short index DE means
+−34 decimal relative to 1280 hex, not a positive DE hex. The routine
+subtracts F000 hex when the sum reaches that threshold. Two successive
+updates per image matched unsigned quotient, remainder and accumulation.
+Those samples did not cross the wrap threshold.
+
+**INFERENCE.** Reading the accumulator as 60 seconds in 1/1024-second
+units accounts for the modulus (61440) and gives a timer rate of
+`31250 × 1024 / 128 = 250000` ticks/s. This also gives independently
+observed request words of 250 and 2000 ticks nominal durations of 1 and
+8 ms. With the [8065 master timer](../../emulator/src/bus65.rs) counting
+once per 32 states, the matching model rate is **8,000,000 states/s**.
+
+**INFERENCE (comparison).** AOL3's 3800 hex and ODAL1FA's 4800 hex at
+their respective +06 offsets correspond to 218750 and 281250 ticks/s if
+read as Q16 ticks per microsecond. The corresponding model rates are
+7,000,000 and 9,000,000 states/s. Each makes its own long delay 8 ms.
+ODAL1FA uses the record at 1:AAFC, not 1:AA76. Do not generalize these
+settings to another calibration or apply them as a universal default.
+
+**UNKNOWN.** None of these checks measures an oscillator. The emulator
+was left at its unprofiled 5,000,000 states/s; the checks compare integer
+operations and timer reads, not the host's conversion to seconds. Confirm
+the physical rate independently before using these estimates as measured
+time. No shared ledger changed.
+
+### Reproducing the checks
+
+Use the [bench debugger](../../emulator/bench/README.md#disassemble).
+Clear breakpoints and watches between loads. For T runs watch both listed
+words for reads and check the reader PCs, including the initialization
+site. For D runs break at 8:2DFE and evaluate `R3E*65536+R3C`. Check the
+word written at 01AC by 8:2E02 and R3E against the quotient and remainder
+of this dividend divided by the inspected divisor. Check the 125E store
+by 8:2E55, then repeat. Ignore initial RAM clearing by other writers.
+Stop on errors rather than accepting an instruction limit as a hit.

@@ -387,19 +387,31 @@ impl Session {
             .map_err(Clone::clone)
     }
 
-    pub(super) fn disassemble(&self, addr: u16, count: u16) -> Response {
+    pub(super) fn disassemble(&self, addr: Addr, count: u16) -> Response {
         check((1..=MAX_DISASSEMBLE).contains(&count), || format!("count must be 1-{MAX_DISASSEMBLE}"))?;
         let cpu = &self.st().cpu;
+        // Select once. decode_at follows the live fetch bank, while peek8 sees boot
+        // memory. Neither choice is correct for an arbitrary 8065 listing.
+        let bank = addr.bank.unwrap_or(crate::image::BOOT_BANK);
+        if bank > crate::addr::MAX_BANK || !cpu.bus.has_image_bank(bank) {
+            return Err(SessionError::NoBank(bank).into());
+        }
+        let banked = self.banked();
         let mut out = Vec::new();
-        let mut a = addr as u32;
+        let mut a = addr.addr as u32;
         for _ in 0..count {
             if a > 0xFFFF {
                 break;
             }
-            let ins = cpu.decode_at(a as u16);
+            let pc = a as u16;
+            let at = if banked && pc >= 0x2000 { Addr::banked(bank, pc) } else { Addr::plain(pc) };
+            let ins = if banked { cpu.decode_in_bank(bank, pc) } else { cpu.decode_at(pc) };
             let len = (ins.len as u32).max(1);
-            let bytes: Vec<String> = (0..len).filter(|i| a + i <= 0xFFFF).map(|i| format!("{:02x}", cpu.bus.peek8((a + i) as u16))).collect();
-            out.push(map([("addr", hex(a as u16)), ("bytes", bytes.join(" ").into()), ("text", ins.to_string().into())]));
+            let bytes: Vec<String> = (a..(a + len).min(0x10000)).map(|i| {
+                let b = if banked { cpu.bus.peek65(bank, i as u16) } else { cpu.bus.peek8(i as u16) };
+                format!("{b:02x}")
+            }).collect();
+            out.push(map([("addr", at.to_string().into()), ("bytes", bytes.join(" ").into()), ("text", ins.to_string().into())]));
             a += len;
         }
         Ok(map([("instructions", Value::List(out))]))

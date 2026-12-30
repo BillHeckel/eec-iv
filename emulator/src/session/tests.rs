@@ -60,6 +60,41 @@ fn info_reports_loaded_slot_and_active_state_rate_through_reset() {
 }
 
 #[test]
+fn disassemble_uses_one_8065_bank_for_both_text_and_bytes() {
+    let mut s = Session::new();
+    let layout = BankLayout { map: vec![0, 1, 9, 8], short: Some(1) };
+    let mut image = vec![0xff; 0x36000];
+    image[0] = 0xfa; // di in bank 0; boot bank has nop
+    image[0x1a000..0x1a004].copy_from_slice(&[0xa0, 0x32, 0x34, 0xf4]);
+    image[0x27fff] = 0xf5;
+    s.execute(Command::Load { path: "three-views".into(), image, layout: Some(layout) }).unwrap();
+    let cmd = |addr| Command::Disassemble { addr, count: 2 };
+    let result = s.execute(cmd(Addr::banked(9, 0x2000))).unwrap();
+    let lines = result.get("instructions").unwrap().as_list().unwrap();
+    assert_eq!(lines[0].get("bytes").unwrap().as_str(), Some("a0 32 34"));
+    assert_eq!(lines[0].get("text").unwrap().as_str(), Some("ldw   R34,R32"));
+    assert_eq!(lines[1].get("addr").unwrap().as_str(), Some("9:0x2003"));
+    assert_eq!(lines[1].get("bytes").unwrap().as_str(), Some("f4"));
+    for (at, expected, bytes) in [(Addr::plain(0x2000), "8:0x2000", "ff"), (Addr::banked(0, 0x2000), "0:0x2000", "fa")] {
+        let result = s.execute(cmd(at)).unwrap();
+        let line = &result.get("instructions").unwrap().as_list().unwrap()[0];
+        assert_eq!(line.get("addr").unwrap().as_str(), Some(expected));
+        assert_eq!(line.get("bytes").unwrap().as_str(), Some(bytes));
+    }
+    let end = s.execute(cmd(Addr::banked(9, 0xffff))).unwrap();
+    let lines = end.get("instructions").unwrap().as_list().unwrap();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].get("bytes").unwrap().as_str(), Some("f5"));
+    for b in [2, 16] {
+        assert!(s.execute(cmd(Addr::banked(b, 0x2000))).is_err());
+    }
+    assert_eq!(s.cpu().unwrap().states, 0);
+    let mut plain = loaded();
+    assert!(plain.execute(cmd(Addr::banked(9, 0x2000))).is_err());
+    assert_eq!(plain.execute(cmd(Addr::banked(8, 0x2000))), plain.execute(cmd(Addr::plain(0x2000))));
+}
+
+#[test]
 fn info_names_the_file_not_the_path() {
     let mut s = Session::new();
     let i = s.execute(Command::Load { path: "../roms/x/A9L.bin".into(), image: synthetic(), layout: None }).unwrap();
@@ -252,7 +287,7 @@ fn inputs_are_validated() {
     assert_eq!(s.cpu().unwrap().bus.periph.hsi_pins() & 0xFE, 0xF6);
     assert!(s.execute(Command::Run(RunLength::Seconds(0.0))).is_err());
     assert!(s.execute(Command::Run(RunLength::Seconds(f64::INFINITY))).is_err());
-    assert!(s.execute(Command::Disassemble { addr: 0x2000, count: 0 }).is_err());
+    assert!(s.execute(Command::Disassemble { addr: Addr::plain(0x2000), count: 0 }).is_err());
     assert!(s.execute(Command::TableCells { addr: 0xFFF0, rows: 4, cols: 8, signed: false }).is_err());
     assert!(s.execute(Command::Read { addr: Addr::from(0xFFFF), len: 2 }).is_err());
     assert!(s.execute(Command::Routine { source: RoutineSource::Builtin("nope".into()), max_seconds: None }).unwrap_err().contains("koeo"));
@@ -274,7 +309,7 @@ fn other_layouts_and_the_top_of_memory() {
     assert!(s.execute(Command::PokeCal { addr: Addr::from(0x1FFF), bytes: vec![1] }).is_err(), "below the ROM, even in a 64K file");
     s.execute(Command::UndoEdits { last: None }).unwrap();
     assert_eq!(s.current_image().unwrap(), big);
-    let d = s.execute(Command::Disassemble { addr: 0xFFFF, count: 2 }).unwrap();
+    let d = s.execute(Command::Disassemble { addr: Addr::plain(0xFFFF), count: 2 }).unwrap();
     assert_eq!(d.get("instructions").and_then(Value::as_list).map(<[Value]>::len), Some(1));
     s.execute(Command::Read { addr: Addr::from(0xFFFF), len: 1 }).unwrap();
     s.execute(Command::TableCells { addr: 0xFFFF, rows: 1, cols: 1, signed: true }).unwrap();

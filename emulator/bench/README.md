@@ -207,6 +207,11 @@ them 48 KB in a 216 KB dump: `short_bank`) need it. `load` clears the plant, inp
 resolve against the script's directory with `--script` (or the log's directory with
 `--replay`), otherwise against the working directory. The response is the same as `info`.
 
+Debugger breakpoints and watchpoints survive a new load. When comparing unrelated
+images in one script, send `{"cmd":"unbreak"}` and `{"cmd":"unwatch"}` after
+each load before setting the new points. Otherwise a stop can refer to an address
+selected for the previous image.
+
 The image's ledger is looked for beside its file first (`docs/plans/ledger-format.md` §5.1):
 `<stem>.ledger.toml` or `<stem>.group.toml`, else `ledger.toml` or `group.toml` in its folder,
 else in the folder above when the image is in a `roms` folder (a strategy folder of the
@@ -1065,6 +1070,11 @@ down to the smallest, and reading stops at the minimum X.
 ### disassemble
 
 Disassembles instructions, in the same syntax as the SAD listings in the research corpus.
+On an 8065, use a banked start such as `"9:0x2345"`. An unqualified ROM address
+selects bank 8, independent of the live fetch bank. Both the bytes and the decoded
+instructions come from the selected bank. ROM locations in the response include
+the bank, while common memory below 0x2000 and 8061 locations remain unqualified.
+The listing stops at 0xFFFF; a bank absent from the image is an error.
 
 | Field | |
 |---|---|
