@@ -183,6 +183,66 @@ cranking. Stale is a simulator policy, not a diagnosed ECU fault.
 This sweep neither fits the freshness cutoff nor establishes stable
 idle, actual load capacity or closed-loop fuel delivery.
 
+## Run the V8 experiment locally
+
+The [recipe](ODAL1FA/experiment.json) contains bench requests, not an
+image, recorded responses or a ledger. From `emulator/`, set
+`ODAL1FA_ROM` to an absolute path to your unmodified 216 KiB R6 image
+without an adjacent ledger. Keep the image outside the checkout.
+The bench checks its command-log fingerprint at load. The separate
+profile then checks strategy, calibration, clock and cylinder count.
+
+Run the [integration test](../../emulator/bench/tests/charge_odal.rs) with
+no image to check the request schema and refusal of an unrelated image.
+With the environment variable set, include the optional stock comparison:
+
+```sh
+cargo test --locked -p eec-bench --test charge_odal
+cargo test --locked -p eec-bench --test charge_odal -- --include-ignored
+```
+
+To see the numbers with a local image, build with
+`cargo build --locked --release -p eec-bench`. This Bash example runs
+the 200 N m, channel 1 = 24576 comparison. Set `feedback=false` to
+repeat with S6 fixed waves instead of FB6. Each invocation starts a
+fresh session. The JSON data goes through the normal bench interface.
+
+```bash
+set -eo pipefail
+dir=../research/09-calibrations/ODAL1FA
+feedback=true
+jq -c --arg rom "${ODAL1FA_ROM:?Set ODAL1FA_ROM to the local compact image}" \
+  --argjson feedback "$feedback" --rawfile profile "$dir/charge.toml" \
+  --rawfile engine definitions/engines/ford-modular-5.4-sohc-3v.toml \
+  --rawfile cell "$dir/cell.toml" --rawfile shaft "$dir/shaft.toml" '
+  (.load + {path:$rom}),
+  {cmd:"charge_plant",profile:$profile},
+  {cmd:"charge_engine",engine:$engine,cell:($cell+"\n"+$shaft)},
+  .stimulus[], (if $feedback then .feedback else empty end),
+  .observe[], (range(.samples) as $n | .sample[])' "$dir/experiment.json" |
+target/release/eec-bench --no-ledgers |
+jq -ers '
+  if any(.[]; .ok!=true or (.illegal//0)>0 or (.watchdog_resets//0)>0 or (.rejected//0)>0)
+    then error("check the image, profile and bench responses") else . end |
+  [.[] | select(.cmd=="charge")] |
+  if map(.publications)!=[range(1;17)] or any(.[]; .fill==null or .fill.age_states!=0)
+    then error("missing or late publication") else . end |
+  if .[4].shaft.completed!=0 or .[15].shaft.completed!=11
+    then error("unexpected sector count") else . end |
+  (["write","source","raw","Q15","speed_counts","speed_age_states","shaft_rpm","sectors"],
+    (.[] | [.publications,.fill.source,.fill.raw,.fill.load_q15,.fill.speed_raw,
+            .fill.speed_age_states,.shaft.rpm,.shaft.completed])) | @tsv'
+```
+
+**FACT (local S6 and FB6 checks).** Both runs reach a normal fill of
+4122 on write five. On write 16 the fixed and feedback cases give
+6059 and 5997 respectively. The test checks the selector bits, source
+word, published word and speed in RAM, verifies the last speed writer
+after motion starts, and replays each command log in a new session.
+By write 16 the shaft has completed 11 sectors, not 16 combustion events.
+Blank initial speed ages and shaft readings mean no observed speed
+completion or no motion yet, not a measured zero load.
+
 ## Reproducing the input conditions
 
 **FACT (P0 to P7).** Use a fresh load for each condition. P0 and P1

@@ -687,6 +687,11 @@ These are completion times at named instructions. They cannot date the
 physical sensor event or rule out another unobserved writer of the same
 value. See [SP6](../../research/09-calibrations/ODAL1FA-observations.md#speed-and-fill-run-on-different-schedules).
 
+For a complete command sequence with a local image, see the
+[V8 comparison and optional stock regression](../../research/09-calibrations/ODAL1FA-observations.md#run-the-v8-experiment-locally).
+The example uses the same external definitions as the test and stops on
+the controller's fill stores, not at fixed time intervals.
+
 ### charge_engine
 
 After `charge_plant`, optionally supply an `engine/1` file and an independent
