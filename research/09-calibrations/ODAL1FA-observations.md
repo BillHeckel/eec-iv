@@ -328,6 +328,36 @@ overflow was observed in these four checks. The divisor is not a fill
 sample. **UNKNOWN:** physical mass per count and the full upstream
 derivation of the base, history, gains and alternate sources.
 
+## Speed loss is not a fill or a shaft update
+
+**FACT (O1, original R6, 9 million model states/s).** Keep the P2 pair
+and channel 1 at 24576 after the 200000-instruction boot. Attach the
+charge, engine, cell and shaft definitions from the FB6 experiment
+and enable crank 0 / sync 6 feedback. Stop after the second selected
+write at 0:50E1, then watch both bytes of 0186 with the 10BA watch
+still armed. The last sampled fill retains speed 959. After the 50 ms
+model freshness budget, 0:344F publishes 950. Later 0:33CF clears
+0186, completing at 0:33D1, and repeats even at zero. The old one-site
+observer retained the positive value. Registering both writers records
+the clear without changing the earlier fill or extending shaft motion.
+The local-image test in `charge_odal.rs` checks this order.
+
+**FACT (O1 controls).** Break at 0:33AF with R26 >= 819 and read
+word 1620. The 0:33AB operand resolves there; both bytes were last
+written by 8:2D54. The check can reach exactly 819. In a separate
+generator-stop experiment at the 16th P3 publication, returning HSI0
+to the default high level added one rise, giving a final calculated
+speed of 9166 versus 4800 when released at the existing low level.
+Both later cleared. A stop request alone does not specify the edge
+history. These are simulator controls, not a proposed vehicle signal.
+
+**INFERENCE:** the path through 0:33CF is consistent with loss of
+rotation input, given the silent interval and repeated clears. Confirm
+the reset and increment sources across more operating modes before
+assigning a physical timeout. **UNKNOWN:** physical timebase of 1620,
+real sensor phasing and engine stall state. The model cutoff is a
+separate experiment policy, not this controller check.
+
 ## Monitor and transmission limits
 
 **FACT (M0).** From reset without generators, the two 0:C02B stops

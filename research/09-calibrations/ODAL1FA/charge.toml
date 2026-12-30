@@ -15,10 +15,12 @@ next_pc = "0:0x50E5"
 selected = "0x10BA"
 divisor = "1:0x2DEA"
 speed = "0x0186"
-# FACT: SP6, 0:344F stores the result after the interval division.
-# Completion time, not the timing of the input edge.
-speed_writer = "0:0x344F"
-speed_next_pc = "0:0x3452"
+# FACT: SP6 publishes the interval division; O1 clears the same word.
+# These are completion times, not the timing of the input edges.
+speed_writers = [
+    { writer = "0:0x344F", next_pc = "0:0x3452" },
+    { writer = "0:0x33CF", next_pc = "0:0x33D1" },
+]
 speed_counts_per_rpm = 4
 counts_per_lb = 4194304
 # Ordered selector. The final arm assumes the two stock switches verified in F2..F4.
