@@ -99,6 +99,11 @@ validation under measured operating conditions remains open.
 
 ## AOL3 cylinder-air profile
 
+For the candidate timestamps, the read and write clocks of the saved
+charge and the variable brake experiment, see
+[V8-C and V8-O](../v8-charge-timing.md). The saved charge never replaces
+the live word in the cycle.
+
 Use the [R1 profile](charge.toml) with the full image, 7,000,000 model
 states/s and no calibration edits. It binds to the calibration as well as
 the strategy. LAQ2 shares a code key, not this calibration. The host

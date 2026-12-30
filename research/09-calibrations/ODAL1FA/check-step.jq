@@ -56,6 +56,12 @@ $all[$ix[$seed-1]].fill as $first |
    $f.source_states+$f.source_age_states==$f.states and $f.source_states<$a.store and
    ($a.source!="crank" or $f.source_states==209724);
     "source timing at \($n)") |
+ $c.saved_copy as $copy |
+ ([$ix[0:$i][]|$all[.].fill|select(.states<=$copy.read_states)]|last) as $prior |
+ check($copy.read_states<$copy.states and $copy.states<$f.states and
+       $copy.fill_states==$prior.states and $copy.source_states==$prior.source_states and
+       $copy.source_writer==$prior.source_writer and $copy.raw==($prior.raw//2097);
+       "background read or copy at \($n)") |
  check($r[0].stop.by=="0:0x50E1" and $r[0].pc=="0:0x50E5" and $c.publications==$n and
        $c.max_age_states==450000 and $c.max_speed_age_states==null and
        $c.feedback_active==($mode=="feedback" and $n>=$seed) and

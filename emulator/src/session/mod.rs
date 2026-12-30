@@ -1321,6 +1321,7 @@ impl Session {
                     ("source_states", s.fill.source_states.map_or(Value::Null, Value::from)),
                     ("source_writer", s.fill.source_writer.map_or(Value::Null, |a| a.to_string().into())),
                     ("start_rpm", s.start_rpm.into()), ("brake_nm", s.brake_nm.into()),
+                    ("load_nm", s.load_nm.into()),
                     ("misfire", s.misfire.into()),
                 ]))),
             ])
@@ -1343,6 +1344,12 @@ impl Session {
             map([("id", id.into()), ("scenario", src.into()), ("status", status.into()), ("point", point)])
         });
         let now = self.st().cpu.states;
+        let saved_copy = p.saved_copy().map_or(Value::Null, |c| map([
+            ("read_states", c.read_states.into()), ("states", c.states.into()), ("raw", c.raw.into()),
+            ("fill_states", c.fill.map_or(Value::Null, |f| f.states.into())),
+            ("source_states", c.fill.and_then(|f| f.source_states).map_or(Value::Null, Value::from)),
+            ("source_writer", c.fill.and_then(|f| f.source_writer).map_or(Value::Null, |a| a.to_string().into())),
+        ]));
         let speed_update = p.speed_update().map_or(Value::Null, |s| map([
             ("writer", s.writer.to_string().into()),
             ("states", s.states.into()), ("raw", s.raw.into()),
@@ -1373,6 +1380,7 @@ impl Session {
             ("feedback_pins", p.feedback_pins().into()),
             ("feedback_active", p.feedback_active().into()),
             ("speed_update", speed_update),
+            ("saved_copy", saved_copy),
             ("max_age_states", p.max_age_states().map_or(Value::Null, Value::from)),
             ("max_speed_age_states", p.max_speed_age_states().map_or(Value::Null, Value::from)),
             ("publications", p.publications().into()), ("rejected", p.rejected().into()), ("fill", fill),

@@ -405,6 +405,10 @@ actuator response and whether any of these transients occurs in a car.
 
 ## The background copy and flow are separate events
 
+The [V8-O check](v8-charge-timing.md) now dates the background read,
+completed copy and original publication separately. It also compares
+the original constant brake with a speed-dependent test cell.
+
 **FACT (O8).** In the same 24 O3 trials, watch 10BC and 132E as
 well as 10BA. At 8:3533 the active value is loaded for the copy at
 8:3537. The later [A6 calculation](8065-charge-scale.md) uses the

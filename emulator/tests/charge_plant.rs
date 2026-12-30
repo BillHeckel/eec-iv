@@ -246,6 +246,72 @@ fn shaft(raw: u16, repeat: bool, load: u32) -> Session {
     configured(raw, 1200, 2400, repeat, cell)
 }
 
+fn brake_cell(curve: &str) -> String {
+    V8.loaded_cell().replace("load_nm = 200", &format!("load_curve = {curve}"))
+}
+
+#[test]
+fn brake_samples_sector_speed_not_the_next_controller_speed_or_query() {
+    use std::f64::consts::FRAC_PI_2;
+    let cell = brake_cell("[{rpm=0,nm=0},{rpm=2400,nm=160},{rpm=6000,nm=200}]");
+    let mut s = configured(1000, 1200, 2400, true, cell);
+    seed(&mut s, 0, 6);
+    s.execute(Command::ChargeFeedback { crank: 0, sync: 6 }).unwrap();
+    run(&mut s, 3);
+    let start = plant(&s).shaft().unwrap();
+    assert_eq!(plant(&s).sector().unwrap().load_nm, 80.0);
+    seconds(&mut s, 0.005);
+    assert!(plant(&s).shaft().unwrap().rpm > 1200.0);
+    assert_eq!(plant(&s).sector().unwrap().load_nm, 80.0);
+    s.execute(Command::Snapshot { name: "brake".into() }).unwrap();
+    run(&mut s, 70_000);
+    let check = |s: &Session| {
+        let p = plant(s);
+        let r = p.shaft().unwrap();
+        assert!(r.completed > 2 && r.completed < 32 && r.rpm < 2400.0);
+        assert_eq!(p.fill().unwrap().rpm, 1200.0);
+        let mut load = 0.0;
+        for (row, _) in p.completed_sectors() {
+            let nm = row.start_rpm / 15.0;
+            assert!((row.load_j - nm * FRAC_PI_2).abs() < 1e-10);
+            load += row.load_j;
+        }
+        let sec = p.sector().unwrap();
+        assert!(sec.load_nm > 80.0);
+        assert!((sec.load_nm - sec.start_rpm / 15.0).abs() < 1e-10);
+        load += sec.load_nm * (r.angle_deg.to_radians() - r.completed as f64 * FRAC_PI_2);
+        assert!((r.load_j - load).abs() < 1e-9);
+        assert!((r.kinetic_j - start.kinetic_j - r.brake_j + load).abs() < 1e-8);
+    };
+    check(&s);
+    let end = s.execute(Command::Charge).unwrap();
+    let edges = s.cpu().unwrap().bus.periph.hsi_edges;
+    s.execute(Command::Restore { name: "brake".into() }).unwrap();
+    run(&mut s, 12_345);
+    s.execute(Command::ChargeSectors).unwrap();
+    run(&mut s, 57_655);
+    check(&s);
+    assert_eq!(end, s.execute(Command::Charge).unwrap());
+    assert_eq!(&edges, &s.cpu().unwrap().bus.periph.hsi_edges);
+}
+
+#[test]
+fn reject_ambiguous_or_incomplete_brakes_atomically() {
+    let mut s = shaft(1000, true, 200);
+    run(&mut s, 3);
+    let original = s.execute(Command::Charge).unwrap();
+    for curve in [
+        "[]", "[{rpm=0,nm=5}]", "[{rpm=1,nm=0},{rpm=6000,nm=5}]",
+        "[{rpm=0,nm=5},{rpm=5999,nm=5}]", "[{rpm=0,nm=5},{rpm=6000,nm=-1}]",
+        "[{rpm=0,nm=5},{rpm=0,nm=0},{rpm=6000,nm=5}]",
+        "[{rpm=0,nm=5},{rpm=6000,nm=5,other=1}]",
+        "[{rpm=0,nm=0},{rpm=6000,nm=5}]\nload_nm = 2",
+    ] {
+        assert!(s.execute(Command::ChargeEngine { engine: ENGINE.into(), cell: brake_cell(curve) }).is_err());
+        assert_eq!(s.execute(Command::Charge).unwrap(), original);
+    }
+}
+
 fn seconds(s: &mut Session, dt: f64) {
     s.execute(Command::Run(RunLength::Seconds(dt))).unwrap();
 }
@@ -689,6 +755,90 @@ fn fresh_fill_after_a_gap_does_not_restart_the_shaft() {
 
 fn source_site(profile: &str, fields: &str) -> String {
     profile.replacen("word = \"0x0030\"", &format!("word = \"0x0030\", {fields}"), 1)
+}
+
+const COPY: &str = r#"copy = { reader="8:0x200B", writer="8:0x200E", next_pc="8:0x2011", word="0x0144" }"#;
+
+#[test]
+fn equal_fill_inside_an_interrupt_does_not_claim_the_pending_boot_copy() {
+    // Generated fixture only. The initial store seeds the word; the ISR
+    // publishes the same value between the background load and store.
+    let tail = [
+        0xa1, 0, 2, 0x20, 0xfb, 0x20, 2, 0x1c, 0x20, // SP, enable, skip vector 1
+        0xa0, 0x43, 0x40, 0xc0, 0x45, 0x40, 0x27, 0xfe, // copy, loop
+        0xc0, 0x43, 0x30, 0xf1, // publish and return
+    ];
+    let (mut s, text) = with_tail(1000, 2000, 4, 2400, &tail);
+    let profile = text.replace("8:0x2008", "8:0x201C").replace("8:0x200B", "8:0x201F");
+    let copy = r#"copy = { reader="8:0x2014", writer="8:0x2017", next_pc="8:0x201A", word="0x0144" }"#;
+    s.execute(Command::ChargePlant { profile: Some(format!("{profile}\n{copy}")) }).unwrap();
+    run(&mut s, 6);
+    let cpu = s.cpu_mut().unwrap();
+    assert_eq!(cpu.pc, 0x2014);
+    let irq = &mut cpu.bus.x65.as_deref_mut().unwrap().irq;
+    irq.mask |= 1 << 1;
+    irq.raise(1);
+    run(&mut s, 1);
+    assert_eq!(s.cpu().unwrap().pc, 0x201c);
+    let read = s.cpu().unwrap().states - 21;
+    run(&mut s, 3);
+    let p = plant(&s);
+    let saved = p.saved_copy().unwrap();
+    let live = p.fill().unwrap();
+    assert_eq!((saved.raw, live.raw, p.publications()), (1000, 1000, 1));
+    assert_eq!((saved.read_states, saved.fill), (read, None));
+    assert!(read < live.states && live.states < saved.states);
+}
+
+#[test]
+fn saved_charge_waits_for_both_instructions_and_retains_the_read_time_fill() {
+    // Load 0142 into R40, store to 0144, then repeat the foreground store.
+    let (mut s, text) = with_tail(1000, 2000, 4, 2400,
+        &[0xa0, 0x43, 0x40, 0xc0, 0x45, 0x40, 0x27, 0xf5]);
+    let base = source_site(&text, r#"writer="8:0x2000",next_pc="8:0x2004""#);
+    s.execute(Command::ChargePlant { profile: Some(format!("{base}\n{COPY}")) }).unwrap();
+    run(&mut s, 4);
+    let first = plant(&s).fill().unwrap();
+    let read = s.cpu().unwrap().states;
+    assert!(first.source_states.unwrap() < first.states && first.states < read);
+    assert!(plant(&s).saved_copy().is_none());
+    s.execute(Command::Snapshot { name: "pending".into() }).unwrap();
+    run(&mut s, 1);
+    let saved = plant(&s).saved_copy().unwrap();
+    assert_eq!((saved.read_states, saved.states, saved.raw), (read, s.cpu().unwrap().states, 1000));
+    assert_eq!(saved.fill, Some(first));
+    run(&mut s, 2);
+    let second = plant(&s).fill().unwrap();
+    assert_eq!(second.raw, first.raw);
+    assert!(second.states > saved.states);
+    assert_eq!(plant(&s).saved_copy(), Some(saved));
+    run(&mut s, 2);
+    assert_eq!(plant(&s).saved_copy().unwrap().fill, Some(second));
+    assert_eq!(plant(&s).publications(), 2);
+    s.execute(Command::Restore { name: "pending".into() }).unwrap();
+    run(&mut s, 1);
+    assert_eq!(plant(&s).saved_copy(), Some(saved));
+    s.execute(Command::Reset).unwrap();
+    assert!(plant(&s).saved_copy().is_none());
+}
+
+#[test]
+fn unmatched_copy_never_publishes_or_claims_provenance() {
+    // The final store uses R36, which differs from the selected word.
+    let (mut s, text) = with_tail(1000, 2000, 4, 2400, &[0xa0, 0x43, 0x40, 0xc0, 0x45, 0x36]);
+    s.execute(Command::ChargePlant { profile: Some(format!("{text}\n{COPY}")) }).unwrap();
+    run(&mut s, 5);
+    assert!(plant(&s).saved_copy().is_none());
+    assert_eq!((plant(&s).publications(), plant(&s).rejected()), (1, 0));
+    for bad in [
+        COPY.replace("0144", "0142"), COPY.replace("0144", "0145"),
+        COPY.replace("200B", "2009"), COPY.replace("200E", "200B"),
+        COPY.replace("2011", "2016"), COPY.replace("8:0x2011", "9:0x2011"),
+        COPY.replace("8:0x", "3:0x"), COPY.replace("reader", "read"),
+    ] {
+        assert!(s.execute(Command::ChargePlant { profile: Some(format!("{text}\n{bad}")) }).is_err());
+        assert_eq!(plant(&s).publications(), 1);
+    }
 }
 
 #[test]

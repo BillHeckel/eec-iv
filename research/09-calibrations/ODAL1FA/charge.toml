@@ -2,7 +2,7 @@
 # Optional physical family: ford-modular-5.4-sohc-3v, not determined by the ROM.
 # https://help.summitracing.com/knowledgebase/article/SR-05467/en-us
 name = "ODAL1FA 5.4 L V8 3V"
-src = "FACT R6, I6, A6, V6, N3/N4 in ../8065-charge-scale.md and ../ODAL1FA-observations.md. Geometry specified, count checked. INFERENCE clock, speed, Q22 lb, crank role; UNKNOWN physical phasing."
+src = "FACT R6, I6, A6, V6, N3/N4, O8 and V8-O in ../8065-charge-scale.md and ../ODAL1FA-observations.md. Geometry specified, count checked. INFERENCE clock, speed, Q22 lb, crank role; UNKNOWN physical phasing."
 strategy = "v4-1e7b3d42a6a8867e"
 calibration = "968d52029ac206e0"
 states_per_second = 9000000
@@ -13,6 +13,7 @@ count_at = "1:0x3A3C"
 writer = "0:0x50E1"
 next_pc = "0:0x50E5"
 selected = "0x10BA"
+copy = { reader = "8:0x3533", writer = "8:0x3537", next_pc = "8:0x353B", word = "0x10BC" }
 divisor = "1:0x2DEA"
 speed = "0x0186"
 # FACT: SP6 publishes the interval division; O1 clears the same word.

@@ -34,7 +34,9 @@ $all[$idx[$seed-1]].fill as $first |
    $all[$idx[$end-1]] as $last |
    check($r[0].stop==null and $r[0].instructions==400000 and $c.publications==$end
          and $c.feedback_active and $c.max_age_states==350000 and $f.age_states>$c.max_age_states
-         and ($f|del(.age_states,.speed_age_now_states))==($last.fill|del(.age_states,.speed_age_now_states)) and
+         and ($f|del(.age_states,.speed_age_now_states,.source_age_now_states))==
+             ($last.fill|del(.age_states,.speed_age_now_states,.source_age_now_states))
+         and $f.source_age_now_states==$f.source_age_states+$f.age_states and
          $f.age_states>$all[$idx[$i-1]].fill.age_states and
          $s.status=="stale" and $s==$all[$idx[$end]].shaft and
          $s.stale_after_states==($last.fill.states+$c.max_age_states) and
@@ -53,6 +55,16 @@ $all[$idx[$seed-1]].fill as $first |
  (if $r[2].value>=128 then ["crank",$r[4].value]
   elif ($r[3].value%2)==1 then ["alternate",$r[5].value]
   else ["normal",$r[6].value] end) as $arm |
+ $c.saved_copy as $copy |
+ ([$idx[0:$i][]|$all[.].fill|select(.states<=$copy.read_states)]|last) as $prior |
+ check($copy.fill_states==$prior.states and $copy.source_states==$prior.source_states and
+       $copy.source_writer==$prior.source_writer and $copy.raw==($prior.raw//2097);
+       "background attribution at \($n)") |
+ check($f.source_writer==({"crank":"0:0x7838","alternate":"0:0x7DA7","normal":"0:0x4001"}[$arm[0]])
+       and $f.source_states!=null and $f.source_states+$f.source_age_states==$f.states
+       and $f.source_age_now_states==$f.source_age_states
+       and $c.saved_copy.raw==$r[8].value and $c.saved_copy.read_states<$c.saved_copy.states
+       and $c.saved_copy.states<$f.states; "source or background clock at \($n)") |
  check($r[0].stop.by=="0:0x4031" and $r[0].pc=="0:0x4034" and $c.publications==$n
        and $f.age_states==0 and $f.source==$arm[0] and $f.raw==$arm[1] and $f.raw==$r[7].value
        and $f.reference==6514 and $f.load_q15==([($f.raw*32768/6514|floor),65535]|min)

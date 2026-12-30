@@ -695,6 +695,25 @@ timestamp or equality with another candidate.
 This is passive timing evidence, not a gate, a new air estimate or
 the time of a physical event. A recent fill may reuse an older word.
 
+#### Follow a background copy without refreshing the fill
+
+An optional `copy` inline table in the charge profile declares `reader`,
+`writer`, `next_pc` (three banked PCs) and `word` (the saved RAM word).
+Use it only for a traced load of `selected` immediately followed by its
+store. Both instructions must be in the same mapped bank, one to seven
+bytes each, disjoint from the other observed instructions. The aligned
+destination must differ from the live, speed and candidate words.
+
+`charge.saved_copy` is null until both steps complete with matching
+values. It reports `read_states`, store completion `states` and `raw`.
+`fill_states`, `source_states` and `source_writer` refer to the publication
+at the read, not at the store or debugger stop. They can be null: an
+initializer can seed an identical value before the first publication.
+A store without a matching read clears the observation. A reset clears
+both the pending and completed copy. An unmonitored writer of the same
+value cannot be detected. This is the last observed transfer, not a live
+view of the destination, an update to the plant or a downstream flow.
+
 #### Distinguish speed age from fill age
 
 To observe a separately scheduled speed writer, supply both optional
@@ -802,8 +821,23 @@ jq -nc --rawfile engine definitions/engines/ford-modular-5.4-sohc-3v.toml \
 ```
 
 The optional `[shaft]` section requires `src`, combined inertia
-`inertia_kg_m2`, constant resisting torque `load_nm` and a projection
-boundary `max_rpm`. Both inputs and resulting motion are simulated. The first
+`inertia_kg_m2`, a projection boundary `max_rpm` and exactly one brake:
+
+- `load_nm`: constant resisting torque, in N m.
+- `load_curve`: 2 to 64 inline tables with exactly `rpm` and `nm` each.
+  Start at zero rpm and cover the projection boundary in strictly
+  increasing speed order (at most 20000 rpm, 0 through 100000 N m).
+  See the [programmable brake example](../../research/09-calibrations/v8-brake.toml).
+
+The curve is interpolated linearly at **sector-start shaft speed** and held
+until the next sector. This is a sampled dynamometer command, not continuous
+drag, a controller command or a torque curve for the engine. Read the
+applied resistance in `shaft.sector.load_nm`. Both the timing generator and
+shaft use that same resistance. Sum each sector's load times its angle in
+radians, including any partial travel, rather than multiplying the latest
+load by cumulative travel.
+
+Both inputs and resulting motion are simulated. The first
 eligible positive-speed publication after attachment seeds the shaft. After that,
 `fill.rpm` remains the controller estimate, while `shaft.rpm` follows
 mechanical work. No speed or phase is fed back unless explicitly armed.

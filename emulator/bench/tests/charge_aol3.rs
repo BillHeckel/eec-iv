@@ -179,6 +179,33 @@ fn begin(feedback: bool, load_nm: u32, rpm: u64) -> (Session, Value) {
     begin_with_speed_policy(feedback, load_nm, rpm, None)
 }
 
+#[test]
+fn interrupted_alternate_store_is_older_than_the_resume_breakpoint() {
+    let (mut s, _) = begin(true, 200, 1200);
+    for n in 1..=44 {
+        sample(&mut s, n);
+    }
+    let hit = |s: &mut Session, addr: &str| {
+        ask(s, json!({"cmd":"break","addr":addr}));
+        assert_eq!(ask(s, json!({"cmd":"run","instructions":400000}))["pc"], addr);
+        read(s, "states")
+    };
+    let before = hit(&mut s, "0:0x7DA7");
+    assert_eq!(read(&mut s, "R34"), 4612);
+    assert_eq!(ask(&mut s, json!({"cmd":"step"}))["pc"], "0:0x20DF");
+    assert_eq!(read(&mut s, "word[0x02A8]"), 4612);
+    let entered = read(&mut s, "states");
+    let resumed = hit(&mut s, "0:0x7DAB");
+    assert_eq!(entered - before, 28);
+    assert_eq!(resumed - entered, 991);
+    for n in 45..=48 {
+        let c = sample(&mut s, n);
+        assert_eq!(c["fill"]["source_writer"], "0:0x7DA7");
+        assert_eq!(c["fill"]["source_states"], before + 7);
+        assert_eq!(c["fill"]["source_states"], resumed - 1012);
+    }
+}
+
 fn begin_with_speed_policy(
     feedback: bool,
     load_nm: u32,

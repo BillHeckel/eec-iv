@@ -532,7 +532,7 @@ impl Runtime {
                     let Some(p) = st.charge.as_mut() else { return cpu.step() };
                     use crate::charge::Publication;
                     let mut published = false;
-                    let event = match p.writer_at(cpu) {
+                    let event = match p.observation_at(cpu) {
                         Some(site) if cpu.bus.x65.is_some() => cpu.step_8065(Some(&mut |at| {
                             match site {
                                 Publication::Fill => {
@@ -541,6 +541,8 @@ impl Runtime {
                                 }
                                 Publication::Speed { writer, next_pc } => p.speed_written(at, writer, next_pc),
                                 Publication::Source(index) => p.source_written(at, index),
+                                Publication::ReadCopy => p.copy_read(at),
+                                Publication::StoreCopy => p.copy_written(at),
                             }
                         })),
                         _ => cpu.step(),

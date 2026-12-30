@@ -11,8 +11,30 @@ pub(super) struct Drive {
     src: String,
     order: Vec<u32>,
     inertia: f64,
-    load: f64,
+    load: Brake,
     limit: f64,
+}
+
+#[derive(Clone, Debug)]
+enum Brake {
+    Fixed(f64),
+    Curve(Vec<(f64, f64)>),
+}
+
+impl Brake {
+    // A programmable brake sampled once per sector, not continuous drag.
+    fn at(&self, rpm: f64) -> f64 {
+        match self {
+            Self::Fixed(nm) => *nm,
+            Self::Curve(points) => {
+                let hi = points.partition_point(|&(r, _)| r < rpm);
+                if hi == 0 { return points[0].1 }
+                let (a, x) = points[hi - 1];
+                let Some(&(b, y)) = points.get(hi) else { return x };
+                x + (rpm - a) / (b - a) * (y - x)
+            }
+        }
+    }
 }
 
 impl Drive {
@@ -23,11 +45,29 @@ impl Drive {
         let number = |k: &str, lo: f64, hi: f64| {
             t.get(k).and_then(Value::as_f64).filter(|v| (lo..=hi).contains(v)).ok_or_else(|| field(k))
         };
+        let limit = number("max_rpm", 1.0, 20000.0)?;
+        let load = match (t.get("load_nm"), t.get("load_curve")) {
+            (Some(_), None) => Brake::Fixed(number("load_nm", 0.0, 1e5)?),
+            (None, Some(Value::Array(rows))) if (2..=64).contains(&rows.len()) => {
+                let bad = || field("shaft.load_curve");
+                let mut points = Vec::with_capacity(rows.len());
+                for row in rows {
+                    let Value::Table(p) = row else { return Err(bad()) };
+                    let rpm = p.get("rpm").and_then(Value::as_f64).ok_or_else(bad)?;
+                    let nm = p.get("nm").and_then(Value::as_f64).ok_or_else(bad)?;
+                    if p.entries.len() != 2 || !(0.0..=20000.0).contains(&rpm) || !(0.0..=1e5).contains(&nm)
+                        || points.last().is_some_and(|&(r, _)| r >= rpm) { return Err(bad()) }
+                    points.push((rpm, nm));
+                }
+                if points[0].0 != 0.0 || points[points.len()-1].0 < limit { return Err(bad()) }
+                Brake::Curve(points)
+            }
+            _ => return Err(field("shaft.load_nm or shaft.load_curve")),
+        };
         Ok(Self {
             src: src.into(), order,
             inertia: number("inertia_kg_m2", 0.001, 1e4)?,
-            load: number("load_nm", 0.0, 1e5)?,
-            limit: number("max_rpm", 1.0, 20000.0)? * PI / 30.0,
+            load, limit: limit * PI / 30.0,
         })
     }
 
@@ -77,6 +117,7 @@ pub struct ChargeSector<'a> {
     pub source: &'a str,
     pub start_rpm: f64,
     pub brake_nm: f64,
+    pub load_nm: f64,
     pub misfire: bool,
 }
 
@@ -115,6 +156,8 @@ pub(super) struct Rotor {
     start_s: f64,
     omega: f64,
     prior_j: f64,
+    prior_load_j: f64,
+    load_nm: f64,
     torque: f64,
     misfire: bool,
     mass_kg: f64,
@@ -125,7 +168,7 @@ impl Rotor {
     /// this sector. None if motion terminates before the requested angle.
     pub(super) fn crossing(&self, d: &Drive, fraction: f64) -> Option<f64> {
         let delta = fraction * d.sector();
-        let alpha = (self.torque - d.load) / d.inertia;
+        let alpha = (self.torque - self.load_nm) / d.inertia;
         let w2 = self.omega * self.omega + 2.0 * alpha * delta;
         if !(0.0..d.limit * d.limit).contains(&w2) { return None }
         Some(self.start_s + 2.0 * delta / (self.omega + w2.sqrt()))
@@ -143,17 +186,18 @@ impl Rotor {
             },
             latched: None,
             history: VecDeque::new(),
-            start_s: 0.0, omega, prior_j: 0.0, torque: 0.0, misfire: true, mass_kg: 0.0,
+            start_s: 0.0, omega, prior_j: 0.0, prior_load_j: 0.0, load_nm: 0.0,
+            torque: 0.0, misfire: true, mass_kg: 0.0,
         };
         if omega >= d.limit {
             r.reading.status = ShaftStatus::Limit;
         } else {
-            r.latch(cell, f);
+            r.latch(cell, d, f);
         }
         r
     }
 
-    fn latch(&mut self, cell: &Cell, f: Fill) {
+    fn latch(&mut self, cell: &Cell, d: &Drive, f: Fill) {
         let CycleStatus::Point(c) = cell.evaluate(f, self.omega * 30.0 / PI) else {
             self.latched = None;
             self.reading.status = ShaftStatus::Invalid;
@@ -163,6 +207,7 @@ impl Rotor {
         self.reading.latched_states = f.states;
         self.reading.latched_raw = f.raw;
         self.torque = c.brake_nm;
+        self.load_nm = d.load.at(c.input.rpm);
         self.misfire = c.output.misfire;
         self.mass_kg = c.input.m_air;
     }
@@ -173,7 +218,7 @@ impl Rotor {
         let target = now.min(expiry).saturating_sub(self.reading.origin_states) as f64 / clock as f64;
         let step = d.sector();
         while self.reading.status == Running && target > self.start_s {
-            let alpha = (self.torque - d.load) / d.inertia;
+            let alpha = (self.torque - self.load_nm) / d.inertia;
             // w1² = w0² + 2 a theta. Solve by mean speed, avoiding
             // cancellation for nearly balanced loads and division by zero.
             let w2 = self.omega * self.omega + 2.0 * alpha * step;
@@ -200,7 +245,10 @@ impl Rotor {
             r.rpm = w * 30.0 / PI;
             r.kinetic_j = 0.5 * d.inertia * w * w;
             r.brake_j = self.prior_j + self.torque * delta;
-            r.load_j = d.load * angle;
+            r.load_j = match d.load {
+                Brake::Fixed(nm) => nm * angle,
+                Brake::Curve(_) => self.prior_load_j + self.load_nm * delta,
+            };
             if !crossed { break }
             if state != Running {
                 r.status = state;
@@ -216,7 +264,7 @@ impl Rotor {
                 start_states: state_at(r.origin_states, clock, self.start_s),
                 end_states: state_at(r.origin_states, clock, edge),
                 fill: used, start_rpm: self.omega * 30.0 / PI, end_rpm: r.rpm,
-                brake_j: self.torque * step, load_j: d.load * step, misfire: self.misfire,
+                brake_j: self.torque * step, load_j: self.load_nm * step, misfire: self.misfire,
             });
             r.last_cylinder = Some(cylinder);
             r.completed += 1;
@@ -225,7 +273,8 @@ impl Rotor {
             self.start_s = edge;
             self.omega = end;
             self.prior_j = r.brake_j;
-            self.latch(cell, f);
+            self.prior_load_j = r.load_j;
+            self.latch(cell, d, f);
         }
         if now > expiry && self.reading.status == Running {
             self.reading.status = Stale;
@@ -262,7 +311,7 @@ impl ChargePlant {
             cylinder: drive.order[(r.completed % drive.order.len() as u64) as usize],
             fill, source: &self.profile.sources[fill.source].name,
             start_rpm: rotor.omega * 30.0 / PI,
-            brake_nm: rotor.torque, misfire: rotor.misfire,
+            brake_nm: rotor.torque, load_nm: rotor.load_nm, misfire: rotor.misfire,
         })
     }
 
