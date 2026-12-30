@@ -179,6 +179,9 @@ pub enum Command {
     /// the name. `layout` gives a multi-bank image's bank map (and a 216 KB dump's short bank)
     /// instead of detecting it; 216 and 224 KB dumps need one.
     Load { path: String, image: Vec<u8>, layout: Option<BankLayout> },
+    /// The same load with an explicit machine rate. A separate variant keeps existing
+    /// Rust loads unchanged; both serialize as `load`, not as a mid-run clock change.
+    LoadAtRate { path: String, image: Vec<u8>, layout: Option<BankLayout>, states_per_second: u64 },
     Info,
     /// Power-on reset: the machine is rebuilt from the image with the edits re-applied. Inputs
     /// and the plant stay; a running engine stops.
@@ -537,6 +540,15 @@ pub(super) fn byte_list(bytes: &[u8]) -> Value {
 }
 
 impl Command {
+    /// Build a load, preserving the distinction between a configured rate and an
+    /// omitted one (ledger or default). The session checks the rate before loading.
+    pub fn load_with_rate(path: String, image: Vec<u8>, layout: Option<BankLayout>, rate: Option<u64>) -> Self {
+        match rate {
+            Some(states_per_second) => Self::LoadAtRate { path, image, layout, states_per_second },
+            None => Self::Load { path, image, layout },
+        }
+    }
+
     /// The command as a request: `{"cmd": name, field: value, ...}` with the field names and value
     /// forms the JSON front end parses (`emulator/bench`), so `parse(to_value(c)) == c`. `load`
     /// gives the path as given and the image's [`image_hash`] instead of the bytes. Optional
@@ -553,9 +565,12 @@ impl Command {
             }
         }
         match self {
-            Command::Load { path, image, layout } => {
+            Command::Load { path, image, layout } | Command::LoadAtRate { path, image, layout, .. } => {
                 put("path", path.clone().into());
                 put("image_hash", image_hash(image).into());
+                if let Command::LoadAtRate { states_per_second, .. } = self {
+                    put("states_per_second", (*states_per_second).into());
+                }
                 if let Some(l) = layout {
                     put("bank_map", Value::List(l.map.iter().map(|&b| Value::from(b)).collect()));
                     if let Some(s) = l.short {
@@ -1168,6 +1183,7 @@ impl Command {
             | Command::DclFrames { .. }
             | Command::KamRead => false,
             Command::Load { .. }
+            | Command::LoadAtRate { .. }
             | Command::Reset
             | Command::KeyCycle
             | Command::KamRestore { .. }
@@ -1227,7 +1243,7 @@ impl Command {
     /// The command's name in the protocol.
     pub fn name(&self) -> &'static str {
         match self {
-            Command::Load { .. } => "load",
+            Command::Load { .. } | Command::LoadAtRate { .. } => "load",
             Command::Info => "info",
             Command::Reset => "reset",
             Command::KeyCycle => "key_cycle",

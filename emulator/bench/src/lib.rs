@@ -102,6 +102,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             f("image_hash", "string", Optional, "the file's hash as the command log writes it (\"fnv1a64:...\"); a different file is refused"),
             f("bank_map", BANKS, Optional, "a multi-bank 8065 image's bank of each slot, instead of detecting it; 216 and 224 KB dumps need one"),
             f("short_bank", "integer 0-15", Optional, "with bank_map, a 216 KB dump's bank whose slot holds 0x2000-0xDFFF only"),
+            f("states_per_second", "integer 1000000-10000000", Optional, "machine rate for this load only, overriding the ledger or default"),
         ],
     },
     CommandSpec { name: "info", about: "The image (identity, definition, hooks) and the machine.", fields: &[] },
@@ -1184,6 +1185,8 @@ pub fn parse_command(request: &Json, base: &Path) -> Result<Command, String> {
     a.no_unknown_fields()?;
     let c = match cmd {
         "load" => {
+            use eec_emu::ledger::MachineProfile;
+            let rate = a.opt("states_per_second", |v| ranged(v, MachineProfile::MIN_RATE as i64, MachineProfile::MAX_RATE as i64))?;
             let path = a.req("path", string)?;
             let full = base.join(&path);
             let image = bounded::read_file(&full, MAX_IMAGE_BYTES).map_err(|e| format!("load: cannot read {}: {e}", full.display()))?;
@@ -1198,7 +1201,7 @@ pub fn parse_command(request: &Json, base: &Path) -> Result<Command, String> {
                 (None, None) => None,
                 (None, Some(_)) => return Err("short_bank goes with bank_map".into()),
             };
-            Command::Load { path, image, layout }
+            Command::load_with_rate(path, image, layout, rate)
         }
         "info" => Command::Info,
         "reset" => Command::Reset,

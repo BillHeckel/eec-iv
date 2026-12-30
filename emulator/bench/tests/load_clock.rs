@@ -1,0 +1,39 @@
+//! The clock, short bank and image hash travel together through a real log replay.
+use eec_bench::{handle_line, parse_command, replay};
+use eec_emu::session::Session;
+use serde_json::json;
+
+#[test]
+fn compact_clock_replays_without_a_ledger() {
+    let base = std::env::temp_dir();
+    let name = format!("eec-clock-{}.bin", std::process::id());
+    let path = base.join(&name);
+    let mut f = std::fs::File::create_new(&path).unwrap();
+    std::io::Write::write_all(&mut f, &vec![0xff; 0x36000]).unwrap();
+    drop(f);
+    let mut s = Session::new();
+    let mut req = json!({"cmd":"load","path":name,"bank_map":[0,9,1,8],"short_bank":1,"states_per_second":6250000});
+    let loaded = handle_line(&mut s, &req.to_string(), &base).unwrap();
+    assert_eq!(loaded["clock_source"], "load");
+    assert_eq!(loaded["short_bank"], 1);
+    for invalid in [json!(-1), json!(0), json!(6250000.5), json!(10000001), json!("bad")] {
+        req["states_per_second"] = invalid;
+        assert!(parse_command(&req, &base).is_err());
+    }
+    let run = handle_line(&mut s, r#"{"cmd":"run","instructions":100}"#, &base).unwrap();
+    assert_eq!(run["instructions"], 100);
+    let log = handle_line(&mut s, r#"{"cmd":"log"}"#, &base).unwrap();
+    assert!(log["commands"][0]["image_hash"].is_string());
+    let mut fresh = Session::new();
+    let r = replay(&mut fresh, log.to_string().as_bytes(), &mut Vec::new(), &base).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(r.errors, 0);
+    assert_eq!(fresh.cpu().unwrap().states_per_second(), 6_250_000);
+    assert_eq!(fresh.now_s(), s.now_s());
+    // Every 8065 load records its initial expander setup, including a load
+    // made by replay. Compare the load contract and machine, not log lengths.
+    assert_eq!(fresh.log()[0], s.log()[0]);
+    let info = r#"{"cmd":"info"}"#;
+    assert_eq!(handle_line(&mut fresh, info, &base), handle_line(&mut s, info, &base));
+    assert_eq!(fresh.current_image(), s.current_image());
+}

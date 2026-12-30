@@ -163,6 +163,8 @@ struct Image {
     /// The bank layout given at load (`None`: detected), kept for a reset; a `remap` replaces
     /// it with the new file order.
     layout: Option<BankLayout>,
+    /// Supplied at load, never inferred from a strategy name or applied to the next image.
+    rate_override: Option<u64>,
     /// The machine's mapping of `bytes`: the CPU kind, the bank map and where each bank's bytes
     /// are in the file (in file order).
     info: crate::image::ImageInfo,
@@ -629,8 +631,8 @@ impl Session {
     pub fn execute(&mut self, cmd: Command) -> Response {
         let logged = cmd.changes_state().then(|| cmd.to_value());
         let measure = matches!(cmd, Command::Probe { .. } | Command::Sweep { .. } | Command::Axis { .. }).then(|| cmd.to_value());
-        let is_load = matches!(cmd, Command::Load { .. });
-        let rebuilds = matches!(cmd, Command::Load { .. } | Command::Reset | Command::KeyCycle | Command::KamRestore { .. } | Command::Restore { .. });
+        let is_load = matches!(cmd, Command::Load { .. } | Command::LoadAtRate { .. });
+        let rebuilds = is_load || matches!(cmd, Command::Reset | Command::KeyCycle | Command::KamRestore { .. } | Command::Restore { .. });
         let r = self.dispatch(cmd);
         if rebuilds && r.is_ok() {
             self.debug.machine_changed();
@@ -669,8 +671,10 @@ impl Session {
     }
 
     fn dispatch(&mut self, cmd: Command) -> Response {
-        if let Command::Load { path, image, layout } = cmd {
-            return self.load(path, image, layout);
+        match cmd {
+            Command::Load { path, image, layout } => return self.load(path, image, layout, None),
+            Command::LoadAtRate { path, image, layout, states_per_second } => return self.load(path, image, layout, Some(states_per_second)),
+            _ => {}
         }
         // The draft works on a ledger file, with or without an image.
         if let Some(r) = self.draft_command(&cmd) {
@@ -684,7 +688,7 @@ impl Session {
             return Err(NO_IMAGE.into());
         }
         match cmd {
-            Command::Load { .. } => unreachable!("handled above"),
+            Command::Load { .. } | Command::LoadAtRate { .. } => unreachable!("handled above"),
             Command::Info => Ok(self.info()),
             Command::Reset => self.reset(),
             Command::KeyCycle => self.key_cycle().map(|()| map([("time_s", self.now_s().into())])),
@@ -948,12 +952,12 @@ impl Session {
 
     // -------------------------------------------------------------------------- load, reset
 
-    fn load(&mut self, path: String, bytes: Vec<u8>, layout: Option<BankLayout>) -> Response {
+    fn load(&mut self, path: String, bytes: Vec<u8>, layout: Option<BankLayout>, rate: Option<u64>) -> Response {
         // The ledger beside the image's file, else the session's ledger of its key (or EEC-V
         // group): ledger-format.md §5.1.
         let registry = self.registry();
         let file = self.base.as_deref().map_or_else(|| PathBuf::from(&path), |b| b.join(&path));
-        self.load_found(path, bytes, layout, |bytes, id| {
+        self.load_found_at_rate(path, bytes, layout, rate, |bytes, id| {
             let located = library::locate_probe(Some(&file), &library::Probe::with_identity(bytes, id), &library::RegistryLibrary(registry.clone()));
             let strategy = located.strategy();
             (located, strategy)
@@ -965,6 +969,15 @@ impl Session {
     /// index and may write a ledger beside the ROM). `find` returns what the lookup found and the
     /// strategy to use (a ledger held in memory where the lookup's folder cannot be written).
     pub fn load_found(&mut self, path: String, bytes: Vec<u8>, layout: Option<BankLayout>, find: impl FnOnce(&[u8], &identity::Identity) -> (library::Located, Option<Strategy>)) -> Response {
+        self.load_found_at_rate(path, bytes, layout, None, find)
+    }
+
+    fn load_found_at_rate(&mut self, path: String, bytes: Vec<u8>, layout: Option<BankLayout>, rate_override: Option<u64>, find: impl FnOnce(&[u8], &identity::Identity) -> (library::Located, Option<Strategy>)) -> Response {
+        if let Some(rate) = rate_override {
+            use crate::ledger::MachineProfile;
+            let bounds = MachineProfile::MIN_RATE..=MachineProfile::MAX_RATE;
+            check(bounds.contains(&rate), || format!("states_per_second must be in {bounds:?}, not {rate}"))?;
+        }
         let name = path.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or(&path).to_string();
         check(!bytes.is_empty(), || "the image is empty".into())?;
         // A dump whose bank order detection cannot find loads with the order a ledger's member
@@ -1021,6 +1034,10 @@ impl Session {
         if let Some(l) = &ledger {
             l.machine.apply(&mut cpu);
         }
+        // Before any time-based input, plant or power-on setup. Keep the ledger immutable.
+        if let Some(rate) = rate_override {
+            cpu.bus.periph.states_per_second = rate;
+        }
         let phase_profile = ledger.as_deref().ok_or_else(|| "no strategy ledger".to_string()).and_then(PhaseProfile::from_ledger);
         let cursor = TableCursor::for_image(&cpu.bus);
         let file_sha256 = crate::sha256::hex(&bytes);
@@ -1029,6 +1046,7 @@ impl Session {
             path,
             bytes,
             layout,
+            rate_override,
             info,
             first: 0x2000,
             last: (0x2000 + len.max(1) - 1) as u16,
@@ -1229,6 +1247,13 @@ impl Session {
             ("short_bank", img.layout.as_ref().and_then(|l| l.short).map_or(Value::Null, Value::from)),
             // Active machine rate, not a frequency inferred from the dump size or its identity.
             ("states_per_second", st.cpu.states_per_second().into()),
+            ("clock_source", if img.rate_override.is_some() {
+                "load"
+            } else if img.ledger.as_ref().and_then(|l| l.machine.states_per_second).is_some() {
+                "ledger"
+            } else {
+                "default"
+            }.into()),
             (
                 "hooks",
                 map([

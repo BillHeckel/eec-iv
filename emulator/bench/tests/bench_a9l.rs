@@ -169,6 +169,7 @@ fn every_command_round_trips_through_json() {
     fn variant(c: &C) -> &'static str {
         match c {
             C::Load { .. } => "load",
+            C::LoadAtRate { .. } => "load_at_rate",
             C::Info => "info",
             C::Reset => "reset",
             C::KeyCycle => "key_cycle",
@@ -299,6 +300,7 @@ fn every_command_round_trips_through_json() {
     let path = rom.to_str().unwrap();
     let requests = vec![
         json!({"cmd":"load","path":path,"image_hash":image_hash(&bytes)}),
+        json!({"cmd":"load","path":path,"image_hash":image_hash(&bytes),"states_per_second":6250000}),
         json!({"cmd":"load","path":path,"image_hash":image_hash(&bytes),"bank_map":[0,1,8,9],"short_bank":1}),
         json!({"cmd":"info"}),
         json!({"cmd":"reset"}),
@@ -515,7 +517,7 @@ fn every_command_round_trips_through_json() {
         // Canonical: writing it again gives the same JSON.
         assert_eq!(command_json(&c2), back);
     }
-    assert_eq!(seen.len(), 124, "a sample for every command variant: {seen:?}");
+    assert_eq!(seen.len(), 125, "a sample for every command variant: {seen:?}");
     // Every command in the table has a sample, and the samples use every field it lists.
     for spec in COMMANDS.iter().filter(|c| c.name != "help") {
         for f in spec.fields {

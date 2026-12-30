@@ -45,18 +45,44 @@ fn info_reports_the_mapping_and_no_a9l_features() {
 fn info_reports_loaded_slot_and_active_state_rate_through_reset() {
     let mut s = Session::new();
     let layout = BankLayout { map: vec![9, 0, 1, 8], short: Some(9) };
-    let load = s.execute(Command::Load { path: "compact".into(), image: vec![0xff; 0x36000], layout: Some(layout) }).unwrap();
+    let load = s.execute(Command::LoadAtRate { path: "compact".into(), image: vec![0xff; 0x36000], layout: Some(layout), states_per_second: 6_250_000 }).unwrap();
     assert_eq!(load.get("short_bank").and_then(Value::as_i64), Some(9));
-    assert_eq!(load.get("states_per_second"), Some(&Value::from(s.cpu().unwrap().states_per_second())));
-    // This is a synthetic host clock, not a change to any ECU bytes.
-    s.cpu_mut().unwrap().bus.periph.states_per_second = 6_250_000;
+    assert_eq!(load.get("clock_source").and_then(Value::as_str), Some("load"));
+    assert_eq!(s.cpu().unwrap().states_per_second(), 6_250_000);
+    assert_eq!(s.census_copy().unwrap().cpu().unwrap().states_per_second(), 6_250_000);
+    assert_eq!(s.log()[0].get("states_per_second").and_then(Value::as_i64), Some(6_250_000));
     s.execute(Command::Reset).unwrap();
     let info = s.execute(Command::Info).unwrap();
     assert_eq!(info.get("short_bank"), load.get("short_bank"));
     assert_eq!(info.get("states_per_second").and_then(Value::as_i64), Some(6_250_000));
     let flat = s.execute(Command::Load { path: "flat".into(), image: synthetic(), layout: None }).unwrap();
     assert_eq!(flat.get("short_bank"), Some(&Value::Null));
-    assert_eq!(flat.get("states_per_second"), Some(&Value::from(s.cpu().unwrap().states_per_second())));
+    assert_eq!(flat.get("states_per_second"), Some(&Value::from(crate::periph::DEFAULT_STATES_PER_SECOND)));
+    assert_eq!(flat.get("clock_source").and_then(Value::as_str), Some("default"));
+    assert!(s.log()[0].get("states_per_second").is_none());
+}
+
+#[test]
+fn clock_bounds_are_atomic_and_apply_to_the_machine_not_the_image() {
+    use crate::ledger::MachineProfile;
+    let mut s = Session::new();
+    let load = |rate| Command::load_with_rate("fixture".into(), synthetic(), None, Some(rate));
+    for rate in [MachineProfile::MIN_RATE, MachineProfile::MAX_RATE] {
+        s.execute(load(rate)).unwrap();
+        s.execute(Command::SetHsiWave { pin: 6, hz: 100.0 }).unwrap();
+        assert_eq!(s.cpu().unwrap().bus.periph.hsi_square_wave(6) as u64, rate / 200);
+        s.execute(Command::Run(RunLength::Instructions(100))).unwrap();
+        assert!(s.now_s() > 0.0);
+        assert_eq!(s.now_s(), s.cpu().unwrap().states as f64 / rate as f64);
+        let before = s.execute(Command::Info).unwrap();
+        let log = s.log().to_vec();
+        for bad in [0, MachineProfile::MIN_RATE - 1, MachineProfile::MAX_RATE + 1, u64::MAX] {
+            assert!(s.execute(load(bad)).unwrap_err().contains("states_per_second"));
+            assert_eq!(s.execute(Command::Info).unwrap(), before);
+            assert_eq!(s.log(), log);
+        }
+        assert_eq!(s.current_image().unwrap(), synthetic());
+    }
 }
 
 #[test]

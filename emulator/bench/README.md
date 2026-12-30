@@ -227,6 +227,14 @@ ledger of the image's key (or EEC-V group) is used. `info.ledger_source` and
 | `image_hash` | optional: the hash the command log records (`"fnv1a64:..."`). If the file's hash differs, the load is refused. |
 | `bank_map` | optional: the CPU bank of each file slot, in file order (`[0,1,8,9]`) |
 | `short_bank` | optional, with `bank_map`: a 216 KB dump's bank whose slot holds 0x2000-0xDFFF only |
+| `states_per_second` | optional integer 1000000 to 10000000: host machine clock for this load, in states/s, not crystal Hz. Overrides a ledger rate without editing it. |
+
+Set the rate when loading, before any timed stimulus. A reset keeps the rate;
+another load without the field uses that image's ledger or the default. An
+explicit rate is retained in the replay log together with the image hash
+and layout. No clock is inferred from a filename, bank order or code signature.
+For the evidence behind example 8065 rates, see the
+[per-image timing checks](../../research/09-calibrations/8065-image-checks.md#timer-consumers-and-nominal-rates).
 
 ```json
 {"cmd":"load","path":"A9L.bin"}
@@ -244,6 +252,7 @@ Reports the image and the machine. It takes no fields.
 | `bank_map` | CPU bank of each file slot in order, empty for an 8061 |
 | `short_bank` | CPU bank of the 48 KiB slot in a 216 KiB dump, otherwise `null` |
 | `states_per_second` | active machine state rate used for elapsed time, not an oscillator measurement or a rate inferred from the ROM |
+| `clock_source` | which setting supplied the initial rate: `load`, `ledger` or `default`, in order of precedence |
 | `rom_start`, `rom_end` | the ROM window (writes there by the strategy are ignored) |
 | `image_first`, `image_last` | the addresses the file's bytes occupy; `poke_cal` works only here |
 | `hooks` | where the 2-D table lookup routine and the byte and word function searches were found (`null`: not found in this image) |

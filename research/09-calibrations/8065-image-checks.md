@@ -101,9 +101,9 @@ read as Q16 ticks per microsecond. The corresponding model rates are
 ODAL1FA uses the record at 1:AAFC, not 1:AA76. Do not generalize these
 settings to another calibration or apply them as a universal default.
 
-**UNKNOWN.** None of these checks measures an oscillator. The emulator
-was left at its unprofiled 5,000,000 states/s; the checks compare integer
-operations and timer reads, not the host's conversion to seconds. Confirm
+**UNKNOWN.** None of these checks measures an oscillator. The original
+T and D runs used the unprofiled 5,000,000 states/s; those checks compare
+integer operations and timer reads, not the host's conversion to seconds. Confirm
 the physical rate independently before using these estimates as measured
 time. No shared ledger changed.
 
@@ -117,3 +117,30 @@ word written at 01AC by 8:2E02 and R3E against the quotient and remainder
 of this dividend divided by the inspected divisor. Check the 125E store
 by 8:2E55, then repeat. Ignore initial RAM clearing by other writers.
 Stop on errors rather than accepting an instruction limit as a hit.
+
+### Checking a per-load clock
+
+Use one of these independent [load requests](../../emulator/bench/README.md#load)
+with the corresponding local file. Verify the calibration in the R table
+and require `clock_source: "load"` and the expected `states_per_second`.
+The second example applies separately to R2, R3 and R4, not R5.
+
+```jsonl
+{"cmd":"load","path":"aol3-full.bin","states_per_second":7000000}
+{"cmd":"load","path":"bwak-compact.bin","bank_map":[0,1,9,8],"short_bank":1,"states_per_second":8000000}
+{"cmd":"load","path":"bwak-full.bin","states_per_second":8000000}
+{"cmd":"load","path":"odal-compact.bin","bank_map":[0,1,9,8],"short_bank":1,"states_per_second":9000000}
+```
+
+**FACT (CT1 to CT6, CD2 to CD5).** Compared the same bench build with
+and without the explicit rate, starting from each image's reset without
+a plant, ledger or timed input. CT1 and CT6 each stopped on 21 short
+and three long reads. CT2 to CT5 each stopped on ten short and two long
+reads. CD2 to CD5 each stopped at the divide and the two stores twice.
+All 120 paired stops matched in cause, PC, instruction count and elapsed
+states. All eight quotient, remainder and accumulator checks matched.
+For each endpoint, `info.time_s` agreed with `info.states / states_per_second`.
+
+**Limit.** This comparison checks time accounting on these paths. A
+time-based stimulus at a different state rate can change when the ECU
+observes an edge. Do not rescale a previous stimulated run in place.
