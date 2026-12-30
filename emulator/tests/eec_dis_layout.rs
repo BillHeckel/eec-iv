@@ -1,6 +1,20 @@
 //! Generated file slots, no corpus or strategy ledger needed.
 use std::process::Command;
 
+#[test]
+fn missing_image_prints_the_same_usage_as_help_on_stderr() {
+    let dis = env!("CARGO_BIN_EXE_eec-dis");
+    let help = Command::new(dis).arg("--help").output().unwrap();
+    assert!(help.status.success() && help.stderr.is_empty());
+    assert!(help.stdout.starts_with(b"usage: eec-dis "));
+    for args in [&[][..], &["--asm"]] {
+        let out = Command::new(dis).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty());
+        assert_eq!(out.stderr, help.stdout);
+    }
+}
+
 fn dis(image: &[u8], args: &[&str], ok: bool) -> String {
     // Tests can run concurrently. Each test has its own thread.
     let path = std::env::temp_dir().join(format!("eec-dis-{}-{:?}.bin", std::process::id(), std::thread::current().id()));

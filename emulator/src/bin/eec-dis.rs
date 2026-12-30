@@ -53,7 +53,10 @@ fn main() {
         usage_error("--short-bank goes with --bank-map");
     }
     let layout = map.map(|map| BankLayout { map, short });
-    let path = positional.first().unwrap_or_else(|| usage_error("expected a ROM file"));
+    let Some(path) = positional.first() else {
+        eprintln!("{USAGE}");
+        std::process::exit(2);
+    };
     let image = eec_emu::bounded::read_file(path, eec_emu::bounded::MAX_IMAGE_BYTES).unwrap_or_else(|e| {
         eprintln!("{path}: {e}");
         std::process::exit(1)
