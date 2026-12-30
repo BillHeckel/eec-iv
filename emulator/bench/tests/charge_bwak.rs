@@ -278,6 +278,85 @@ fn timing_feedback_changes_period_speed_not_the_crank_source() {
 
 #[test]
 #[ignore = "set BWAK3N2_ROM to the unmodified compact stock R2 image"]
+fn rotating_ad_step_reaches_the_next_sector_through_the_actual_fill() {
+    // AS2: the on-chip A/D stimulus is separate from converter channel 1.
+    // These are diagnostic counts, not a calibrated temperature or pressure.
+    for (counts, first_raw, final_raw, final_speed) in [
+        (512, 5703, 5703, 8752),
+        (256, 5687, 5572, 8718),
+        (768, 5736, 5834, 8795),
+    ] {
+        let mut s = dyno(150, 1600);
+        ask(&mut s, json!({"cmd":"charge_feedback","crank":0,"sync":6}));
+        ask(
+            &mut s,
+            json!({"cmd":"watch","addr":"0x0156","len":2,"on":"write",
+                            "condition":"bank==0 && pc==0x4FEA"}),
+        );
+        for _ in 0..10 {
+            let r = ask(&mut s, json!({"cmd":"run","instructions":300000}));
+            assert_eq!(r["stop"]["by"], "0:0x4FE7");
+        }
+        let before = ask(&mut s, json!({"cmd":"charge"}));
+        assert_eq!(before["publications"], 10);
+        assert_eq!(before["fill"]["raw"], 5703);
+        assert_eq!(before["feedback_active"], true);
+        assert_eq!(before["shaft"]["status"], "running");
+        assert_eq!(read(&mut s, "word[0x0142]"), 32768.0);
+        let input = ask(&mut s, json!({"cmd":"set_ad","channel":8,"counts":counts}));
+        assert_eq!(input["applied"], true);
+        for n in 11..=46 {
+            let r = ask(&mut s, json!({"cmd":"run","instructions":200000}));
+            assert_eq!(r["stop"]["by"], "0:0x4FE7");
+            let q = ask(&mut s, json!({"cmd":"charge"}));
+            let f = &q["fill"];
+            let raw = f["raw"].as_u64().unwrap();
+            assert_eq!(q["publications"], n);
+            assert_eq!(q["rejected"], 0);
+            assert_eq!(f["source"], "crank");
+            assert_eq!(f["age_states"], 0);
+            assert_eq!(read(&mut s, "word[0x1214]"), raw as f64);
+            assert_eq!(read(&mut s, "word[0x0156]"), raw as f64);
+            assert_eq!(f["reference"], 5625);
+            assert_eq!(f["load_q15"], raw * 32768 / 5625);
+            let kg = |v: u64| v as f64 * 0.45359237 / 4194304.0;
+            let point = &q["engine"]["point"];
+            assert!((point["air_kg"].as_f64().unwrap() - kg(raw)).abs() < 1e-14);
+            assert_eq!(q["shaft"]["status"], "running");
+            if n < 15 || counts == 512 {
+                assert_eq!(raw, 5703);
+            }
+            if n == 15 {
+                assert_eq!(read(&mut s, "word[0x0142]"), f64::from(counts * 64));
+                assert_eq!(raw, first_raw);
+                assert_eq!(q["shaft"]["latched_raw"], 5703);
+            }
+            if counts == 256 && (15..=17).contains(&n) {
+                // Check the integrated mass, not just the instantaneous
+                // point. The first eleven sectors used the original word.
+                let shaft = &q["shaft"];
+                assert_eq!(shaft["completed"], n - 5);
+                assert_eq!(shaft["latched_raw"], if n == 15 { 5703 } else { 5687 });
+                let total = if n == 17 {
+                    11 * 5703 + 5687
+                } else {
+                    (n - 5) * 5703
+                };
+                assert!((shaft["air_kg"].as_f64().unwrap() - kg(total)).abs() < 1e-13);
+            }
+            if n == 46 {
+                assert_eq!(raw, final_raw);
+                assert_eq!(f["speed_raw"], final_speed);
+            }
+        }
+        if counts == 256 {
+            replay_endpoint(&mut s);
+        }
+    }
+}
+
+#[test]
+#[ignore = "set BWAK3N2_ROM to the unmodified compact stock R2 image"]
 fn default_device_read_precedes_the_closed_selector_gate() {
     let mut s = dyno(150, 1600);
     ask(&mut s, json!({"cmd":"charge_feedback","crank":0,"sync":6}));

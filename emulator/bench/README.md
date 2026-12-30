@@ -790,6 +790,12 @@ the next angular crossings from sector speed and acceleration, rounding
 up to machine states. It schedules only through the current sector and
 the last fresh state. `fill.rpm` still comes from the image, not the rotor.
 
+The [V6 input-step experiment](../../research/09-calibrations/BWAK3N2-observations.md#changing-the-selected-fill-during-rotation)
+compares fixed waves against feedback while the controller changes its
+selected mass. The conditional point sees the new foreground publication
+immediately. The shaft uses it at the next sector boundary. Watch
+`shaft.latched_raw` and `shaft.completed` separately from `fill.raw`.
+
 A terminal shaft state cancels future edges but retains ownership and
 the handoff flag. Check `shaft.status` for motion. Wave changes on reserved
 pins, a second engine and a conventional plant are refused. Detach with

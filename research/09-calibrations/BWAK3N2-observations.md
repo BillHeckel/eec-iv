@@ -356,3 +356,64 @@ Do not infer that a different reply alone would produce running charge.
 The V6 profile still rejects unverified arms. A generated V6 test checks
 that losing the source guard cancels future timing edges even when the
 mass stays equal and speed remains positive.
+
+## Changing the selected fill during rotation
+
+**FACT (AB2, compact stock).** The selected arm can stay the same
+while its mass changes. Start fresh for each on-chip A/D channel
+0 through 15. Set only that channel to 256 counts before the first
+run, leaving the others at 512. Only channel 8 changed the first
+observed 0142, 97 and 1214 results. This is `set_ad`, not `set_ext`.
+Then use the 1600, 150 N m FB2 setup. At the fifth foreground store
+the ECU speed was 6400 counts in every case.
+
+| Channel set to 256 | 0142 | Byte 97 | 8:6784 lookup result | Raw 1214 and 0156 | Inferred g per cylinder |
+|---|---:|---:|---:|---:|---:|
+| 8 | 16384 | 73 | 32214 | 5229 | 0.56549 |
+| Each of the other 15 | 32768 | 44 | 35138 | 5703 | 0.61675 |
+
+**FACT (AP2).** A step after rotation begins is different from a
+reset with the input already present. Start FB2 as above, with all
+on-chip channels at default. Immediately after foreground store 10,
+request `{"cmd":"set_ad","channel":8,"counts":256}`. The ECU was
+already reporting positive speed and the shaft was driving the edges.
+
+- The indirect store at 8:264F put 16384 in 0142. On the observed
+  pass the result at 9:B1C6 was 1175. Arithmetic shifts reduced it
+  to 146 and then 73. The packed target was 18688, but 9:B28A
+  wrote 11700 to 0096, changing its high byte 97 from 44 to 45,
+  not directly to 73. Do not equate the target with the current input
+  to the 1:331A lookup.
+- At 8:6784 the lookup returned 35037. With 084E still 226, dividing
+  `floor(35037 × 5625 × 226 / 256)` by 30592 gave 5687 with remainder
+  10742. Stores 8:67A5 and 8:67A9 changed 1214 and then 0156. The
+  last foreground sample was still publication 14 with raw 5703.
+- Publication 15 at 0:4FE7 accepted 5687 from 1214. The next 0:5101
+  result was 33129. The conditional point used the new air mass, but
+  the sector in progress retained 5703. At publication 16 the shaft
+  had latched 5687 and completed eleven sectors with 5703 each. At
+  publication 17 its cumulative air corresponded to eleven old fills
+  plus one new fill.
+
+**FACT (AS2).** Repeat with fixed S2 waves and FB2 timing, each at
+150 and 350 N m. At store 10 use 512 as the no-change control or
+request 256 or 768 on channel 8. Observe stores 11 through 46.
+Compare by brake load, timing mode and publication number, not time.
+The 12 runs produced 432 fresh observations with no rejected fills.
+
+| Comparison with 512 | Paired writes | Changed raw fills | Changed ECU speed words |
+|---|---:|---:|---:|
+| Fixed waves | 144 | 128 | 0 |
+| Shaft feedback | 144 | 128 | 97 |
+
+At 150 N m with feedback, store 46 gave 5572, 5703 and 5834 raw
+counts for requests 256, 512 and 768 respectively. The corresponding
+speed words were 8718, 8752 and 8795. All 12 pairs of charge reports
+at stores 10 and 46 reproduced with only two uninterrupted instruction
+budgets, split at the input request. The [local stock test](../../emulator/bench/tests/charge_bwak.rs)
+also checks integrated mass during the handoff and replays the 256 case.
+
+**UNKNOWN.** These diagnostic input steps establish a software path,
+not a sensor identity, engineering unit, physical rate of change or
+verified running-mode charge. CA bit 7 stayed set at the sampled writes.
+Torque and shaft response remain conditional on the test cell.
