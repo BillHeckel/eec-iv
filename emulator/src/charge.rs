@@ -59,7 +59,7 @@ pub struct ChargeProfile {
     next_pc: u16,
     selected: u16,
     speed: u16,
-    speed_site: Option<(Addr, u16)>,
+    speed_sites: Vec<(Addr, u16)>,
     speed_scale: u16,
     counts_per_lb: u32,
     sources: Vec<Source>,
@@ -82,7 +82,7 @@ impl ChargeProfile {
         let t = parse_toml(text).map_err(|e| ChargeError::Syntax(e.to_string()))?;
         let keys = ["name", "src", "litres", "cylinders", "valves_per_cylinder", "strategy", "calibration",
             "states_per_second", "count_at", "divisor", "writer", "next_pc", "selected", "speed",
-            "speed_counts_per_rpm", "speed_writer", "speed_next_pc", "counts_per_lb", "sources"];
+            "speed_counts_per_rpm", "speed_writer", "speed_next_pc", "speed_writers", "counts_per_lb", "sources"];
         for entry in &t.entries {
             if !keys.contains(&entry.key.as_str()) {
                 return Err(field(&entry.key));
@@ -97,14 +97,33 @@ impl ChargeProfile {
         if writer.bank != next.bank || !matches!(next.addr.checked_sub(writer.addr), Some(1..=7)) {
             return Err(field("next_pc"));
         }
-        let speed_site = if t.get("speed_writer").is_some() || t.get("speed_next_pc").is_some() {
-            let at = rom("speed_writer")?;
-            let end = rom("speed_next_pc")?;
-            if at == writer || at.bank != end.bank || !matches!(end.addr.checked_sub(at.addr), Some(1..=7)) {
-                return Err(field("speed_next_pc"));
+        // A strategy may compute speed in one routine and clear it in
+        // another. Keep an exact pre-PC and fall-through pair for each.
+        let mut speed_sites = Vec::new();
+        let mut add_speed = |at: Addr, end: Addr, key: &str| {
+            if at == writer || at.bank.is_none() || at.addr < 0x2000 || at.bank != end.bank
+                || !matches!(end.addr.checked_sub(at.addr), Some(1..=7))
+                || speed_sites.iter().any(|&(other, _)| other == at)
+            {
+                return Err(field(key));
             }
-            Some((at, end.addr))
-        } else { None };
+            speed_sites.push((at, end.addr));
+            Ok(())
+        };
+        let single = t.get("speed_writer").is_some() || t.get("speed_next_pc").is_some();
+        if let Some(list) = t.get("speed_writers") {
+            let Value::Array(rows) = list else { return Err(field("speed_writers")) };
+            if single || !(1..=8).contains(&rows.len()) { return Err(field("speed_writers")) }
+            for (i, row) in rows.iter().enumerate() {
+                let key = format!("speed_writers[{i}]");
+                let Value::Table(r) = row else { return Err(field(&key)) };
+                if r.entries.len() != 2 { return Err(field(&key)) }
+                let addr = |k| r.get(k).and_then(Value::as_str).and_then(|v| Addr::parse(v).ok()).ok_or_else(|| field(&key));
+                add_speed(addr("writer")?, addr("next_pc")?, &key)?;
+            }
+        } else if single {
+            add_speed(rom("speed_writer")?, rom("speed_next_pc")?, "speed_next_pc")?;
+        }
         let divisor = rom("divisor")?;
         if divisor.addr & 1 != 0 {
             return Err(field("divisor"));
@@ -139,7 +158,7 @@ impl ChargeProfile {
             calibration: string("calibration")?.parse().map_err(|_| field("calibration"))?,
             clock: number("states_per_second", u32::MAX as i64)? as u64,
             count_at: rom("count_at")?, divisor, writer, next_pc: next.addr,
-            selected: word("selected")?, speed: word("speed")?, speed_site,
+            selected: word("selected")?, speed: word("speed")?, speed_sites,
             speed_scale: number("speed_counts_per_rpm", 65535)? as u16,
             counts_per_lb: number("counts_per_lb", u32::MAX as i64)? as u32,
             sources,
@@ -158,7 +177,7 @@ impl ChargeProfile {
         for (a, len) in [(self.writer, (self.next_pc - self.writer.addr) as usize), (self.count_at, 1), (self.divisor, 2)] {
             if !image.slots.iter().any(|s| s.bank == a.bank && s.holds(a.addr, len)) { return Err(Mismatch("mapped banks")) }
         }
-        if let Some((a, next)) = self.speed_site {
+        for &(a, next) in &self.speed_sites {
             if !image.slots.iter().any(|s| s.bank == a.bank && s.holds(a.addr, (next - a.addr) as usize)) {
                 return Err(Mismatch("mapped speed writer"));
             }
@@ -172,12 +191,13 @@ impl ChargeProfile {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpeedUpdate {
+    pub writer: Addr,
     pub states: u64,
     pub raw: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Publication { Speed, Fill }
+pub(crate) enum Publication { Speed { writer: Addr, next_pc: u16 }, Fill }
 
 /// Last accepted foreground estimate. Flow is the equivalent steady speed
 /// demand, not the upstream meter or the delayed background flow word.
@@ -192,6 +212,8 @@ pub struct Fill {
     /// Last observed completion of the declared speed writer as of this
     /// fill, if the word still matched. Not the sensor capture time.
     pub speed_states: Option<u64>,
+    /// Captured at the same time as speed_states, not the current writer.
+    pub speed_writer: Option<Addr>,
     pub rpm: f64,
     pub grams: f64,
     pub cyl_air_kgh: f64,
@@ -231,17 +253,16 @@ impl ChargePlant {
     pub(crate) fn writer_at(&self, cpu: &Cpu) -> Option<Publication> {
         let matches = |a: Addr| cpu.pc == a.addr && Some(cpu.fetch_bank()) == a.bank;
         if matches(self.profile.writer) { return Some(Publication::Fill) }
-        self.profile.speed_site.filter(|(a, _)| matches(*a)).map(|_| Publication::Speed)
+        self.profile.speed_sites.iter().find(|(a, _)| matches(*a))
+            .map(|&(writer, next_pc)| Publication::Speed { writer, next_pc })
     }
 
-    pub(crate) fn speed_written(&mut self, cpu: &Cpu) {
+    pub(crate) fn speed_written(&mut self, cpu: &Cpu, writer: Addr, next_pc: u16) {
         let p = &self.profile;
-        self.speed_update = p.speed_site
-            .filter(|(a, next)| *next == cpu.pc && a.bank == Some(cpu.fetch_bank()))
-            .map(|_| SpeedUpdate {
-                states: cpu.states,
-                raw: u16::from_le_bytes([cpu.bus.peek65(0, p.speed), cpu.bus.peek65(0, p.speed + 1)]),
-            });
+        self.speed_update = (next_pc == cpu.pc && writer.bank == Some(cpu.fetch_bank())).then(|| SpeedUpdate {
+            writer, states: cpu.states,
+            raw: u16::from_le_bytes([cpu.bus.peek65(0, p.speed), cpu.bus.peek65(0, p.speed + 1)]),
+        });
     }
 
     /// Called only after a successful instruction at the declared writer.
@@ -268,13 +289,14 @@ impl ChargePlant {
             return;
         };
         let speed_raw = word(p.speed);
+        let speed = self.speed_update.filter(|s| s.raw == speed_raw && s.states <= cpu.states);
         let rpm = f64::from(speed_raw) / f64::from(p.speed_scale);
         let grams = f64::from(raw) * 453.59237 / f64::from(p.counts_per_lb);
         let q = (u32::from(raw) << 15) / u32::from(reference);
         self.last = Some(Fill {
             states: cpu.states, raw, reference, load_q15: q.min(65535) as u16, saturated: q > 65535,
             speed_raw, rpm, grams, source,
-            speed_states: self.speed_update.filter(|s| s.raw == speed_raw && s.states <= cpu.states).map(|s| s.states),
+            speed_states: speed.map(|s| s.states), speed_writer: speed.map(|s| s.writer),
             // One induction per cylinder in two revolutions, g/min to kg/h.
             cyl_air_kgh: grams * rpm * f64::from(p.cylinders) * 0.03,
         });

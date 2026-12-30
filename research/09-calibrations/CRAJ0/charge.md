@@ -210,3 +210,70 @@ friction assumptions are comparison inputs, not observations of this
 engine. The cell's 50 ms age limit is an experiment policy. Feedback
 replaces only simulated timing edges. It does not establish combustion,
 physical airflow, actuator commands, successful starting or road torque.
+
+## Speed after the last fill
+
+**FACT (Z1, simulator).** Repeat C1 with 350 Nm feedback load, using
+16384, 24576 and 32768 as the three channel 1 settings after stop 8.
+The last fill stops were 46, 46 and 45 respectively. Then leave the fill
+watch in place and add a two-byte write watch on 011C. Allow 1200000
+instructions per stop. Each run saw one more calculation at 8:4006
+and then three clears at 8:3F99, next PC 8:3F9B. Both bytes were
+checked with `last_writer`. At 8:3F89 the comparison uses R26 and
+0x0333. R26 at the first clear was 823, 826 and 824 decimal. The
+units of that comparison are not established by these stops.
+
+In the last case fill 45 captured 1571 speed counts. Another calculation
+16519 states later wrote 1376, then the first clear wrote zero. The
+single-writer profile kept reporting 1376 as its latest observation.
+The [two-site profile](charge.toml) captures each later zero with its
+own completion time. Neither profile revises the 1571 stored with fill
+45. The two experiments gave identical fill and rotor readings at
+all four stops per case. The [stock regression](../../../emulator/bench/tests/charge_aol3.rs)
+checks this sequence for the high setting.
+
+**Limit.** The shaft had already expired by the first clear, with a
+positive last projected speed. That is not a measured stall. The cell
+stops integrating when its last charge is over 350000 states old. A
+new speed write cannot extend that interval. A terminal shaft no longer
+sends timing edges, so this experiment does not establish how an
+independently motored crank would behave.
+
+## Run the meter step
+
+**C2.** From `emulator/`, set `AOL3_ROM` to the full, unmodified R1
+image and run the [Bash script](run-step.sh) with jq installed.
+The neighboring ledger is optional. The runner checks the image hash,
+calibration, rate, applied input, post-store PC, flags, selected RAM,
+load ratio and both speed bytes. It independently checks energy and
+mass accounting across zero, one or multiple sector crossings.
+
+```sh
+cargo build --release --locked -p eec-bench
+export AOL3_ROM=/absolute/path/to/stock-image
+bash ../research/09-calibrations/CRAJ0/run-step.sh feedback 1200 32768 200
+```
+
+Arguments: `fixed` or `feedback`, 1200 or 3000 nominal rpm, channel 1
+target 16384, 24576 (control) or 32768, and constant load 100, 200 or
+350 Nm. All runs begin at 24576. These are raw converter stimuli, not a
+voltage transfer. The TSV has one `fill` row per confirmed write. An
+`expired` row has no write number or new mass. Its time is the first
+missed budget's observation time, not the exact expiration instant.
+Subsequent attempts must show a frozen shaft, no new fills and a final
+observed speed clear. Unexpected missing stores fail the check.
+
+**FACT (C2, simulator).** Across 36 cases and 64 attempts per case,
+33 reached 64 fills. Z1 accounts for the three short runs. Of the 2249
+writes, 288 chose crank, 199 normal and 1762 alternate. The live word
+differed from the saved word 708 times and from the meter integral on
+every write. Of 2123 rotating points, 250 had a different latched mass.
+Comparing like settings and publication ordinals, timing feedback changed
+391 of 1097 selected words and 908 speed words. The two modes do not
+sample the same elapsed time.
+
+**Limit.** The 126 initial samples without an observed speed writer
+did not start the shaft. Of the subsequent points, 56 used a speed
+observation older than 350000 states, up to 410188. This is not the age
+of the fill. Check the two timestamps separately; do not infer a new
+speed measurement from a newly published charge.

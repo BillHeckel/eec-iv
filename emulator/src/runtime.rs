@@ -538,8 +538,8 @@ impl Runtime {
                                 p.published(cpu);
                                 p.drive_feedback(cpu);
                             }
-                            (Event::None, Some(Publication::Speed)) => {
-                                p.speed_written(cpu);
+                            (Event::None, Some(Publication::Speed { writer, next_pc })) => {
+                                p.speed_written(cpu, writer, next_pc);
                                 if p.feedback_due(cpu.states) { p.drive_feedback(cpu); }
                             }
                             (Event::WatchdogReset, _) => p.restart(),

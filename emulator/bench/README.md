@@ -680,12 +680,22 @@ instruction and its fall-through in the same bank, distinct from the
 fill writer. This observation is passive. It does not replace the speed
 word, refresh a fill, or change the trajectory.
 
+If several instructions publish the same speed word, replace that pair
+with a `speed_writers` array of one to eight inline tables, each with
+exactly `writer` and `next_pc`. The two forms are mutually exclusive.
+Every entry needs a unique mapped start, a fall-through one to seven
+bytes later in the same bank and a start distinct from the fill writer.
+The executed address selects the pair **before** stepping. A mismatched
+fall-through invalidates the observation; another entry cannot rescue it.
+See the [separate speed calculation and clear](../../research/09-calibrations/CRAJ0/charge.md#speed-after-the-last-fill).
+
 - `speed_update` reports the latest observed completion as `states`,
-  `raw` and `age_states` at query time, even if the word did not change.
+  `writer`, `raw` and `age_states` at query time, even if the word did not change.
   It is null without a configured and observed completion.
 - `fill.speed_states` records the completion known **at publication**
   if its raw word matched. `fill.speed_age_states` counts from there to
-  publication, not to the query. Both are null without a matching
+  publication, not to the query. `fill.speed_writer` identifies the
+  instruction at that sample. All three are null without a matching
   observation. A later speed write does not revise the stored fill.
 - `fill.age_states` measures time since publication at the query.
   Only this age is compared with the cell's `max_age_states` (null
@@ -801,6 +811,11 @@ immediately. The shaft uses it at the next sector boundary. Watch
 `shaft.latched_raw` and `shaft.completed` separately from `fill.raw`.
 The [Bash runner and instructions](../../research/09-calibrations/BWAK3N2-observations.md#run-the-input-step-experiment)
 produce a checked TSV for one of the twelve diagnostic cases.
+
+The [four-valve V8 experiment](../../research/09-calibrations/CRAJ0/charge.md#run-the-meter-step)
+checks measured selection, completed air, partial-sector work and speed
+writers. A feedback run may expire before its last observation attempt.
+The runner distinguishes a missed watch from a new publication.
 
 A terminal shaft state cancels future edges but retains ownership and
 the handoff flag. Check `shaft.status` for motion. Wave changes on reserved

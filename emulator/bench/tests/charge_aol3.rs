@@ -175,7 +175,7 @@ fn live_sample_is_neither_meter_nor_background_copy() {
     }
 }
 
-fn reference_plant(feedback: bool) -> Vec<Value> {
+fn begin(feedback: bool, load_nm: u32) -> (Session, Value) {
     let mut plan: Value =
         serde_json::from_str(&std::fs::read_to_string(data().join("experiment.json")).unwrap())
             .unwrap();
@@ -195,7 +195,9 @@ fn reference_plant(feedback: bool) -> Vec<Value> {
     .unwrap();
     let mut cell = std::fs::read_to_string(data().join("cell.toml")).unwrap();
     cell.push('\n');
-    cell.push_str(&std::fs::read_to_string(data().join("shaft.toml")).unwrap());
+    let shaft = std::fs::read_to_string(data().join("shaft.toml")).unwrap();
+    assert_eq!(shaft.matches("load_nm = 200").count(), 1);
+    cell.push_str(&shaft.replacen("load_nm = 200", &format!("load_nm = {load_nm}"), 1));
     ask(
         &mut s,
         json!({"cmd":"charge_engine","engine":engine,"cell":cell}),
@@ -207,6 +209,11 @@ fn reference_plant(feedback: bool) -> Vec<Value> {
         ask(&mut s, plan["feedback"].clone());
     }
     ask(&mut s, plan["observe"].clone());
+    (s, plan)
+}
+
+fn reference_plant(feedback: bool) -> Vec<Value> {
+    let (mut s, plan) = begin(feedback, 200);
     let mut points = Vec::new();
     assert_eq!(plan["after"], 8);
     assert_eq!(plan["samples"], 64);
@@ -255,6 +262,8 @@ fn reference_plant(feedback: bool) -> Vec<Value> {
             assert_eq!(writes.len(), 2);
             assert!(writes.iter().all(|w| w["pc"] == "8:0x4006"));
             assert_eq!(c["speed_update"]["states"], f["speed_states"]);
+            assert_eq!(c["speed_update"]["writer"], "8:0x4006");
+            assert_eq!(f["speed_writer"], "8:0x4006");
             let kg = raw as f64 * 0.45359237 / 4194304.0;
             assert!((c["engine"]["point"]["air_kg"].as_f64().unwrap() - kg).abs() < 1e-14);
             let x = |k: &str| shaft[k].as_f64().unwrap();
@@ -312,4 +321,74 @@ fn meter_step_changes_live_mass_before_the_next_shaft_latch() {
     assert_eq!(coupled[15]["fill"]["speed_raw"], 4416);
     assert_eq!(fixed[15]["shaft"]["completed"], 13);
     assert_eq!(coupled[15]["shaft"]["completed"], 14);
+}
+
+#[test]
+fn a_late_speed_clear_is_not_another_fill_or_a_mechanical_stall() {
+    let (mut s, plan) = begin(true, 350);
+    for n in 1..=45 {
+        let run = ask(&mut s, plan["sample"][0].clone());
+        assert_eq!(run["stop"]["by"], "0:0x4031");
+        if n == 8 {
+            assert_eq!(ask(&mut s, plan["step"].clone())["seen"], 32768);
+        }
+    }
+    let last = ask(&mut s, json!({"cmd":"charge"}));
+    assert_eq!(last["shaft"]["status"], "running");
+    assert_eq!(last["fill"]["speed_raw"], 1571);
+    assert_eq!(last["fill"]["raw"], 4595);
+    assert_eq!(last["max_age_states"], 350000);
+    ask(
+        &mut s,
+        json!({"cmd":"watch","on":"write","addr":"0x011C","len":2}),
+    );
+    let mut frozen = Value::Null;
+    let mut previous = last["fill"]["states"].as_u64().unwrap();
+    for n in 0..4 {
+        let stop = ask(&mut s, json!({"cmd":"run","instructions":1200000}));
+        let (by, pc, raw) = if n == 0 {
+            ("8:0x4006", "8:0x4009", 1376)
+        } else {
+            ("8:0x3F99", "8:0x3F9B", 0)
+        };
+        assert_eq!(stop["stop"]["by"], by);
+        assert_eq!(stop["pc"], pc);
+        assert_eq!(read(&mut s, "word[0x011C]"), raw);
+        let c = ask(&mut s, json!({"cmd":"charge"}));
+        assert_eq!(c["publications"], 45);
+        assert_eq!(c["rejected"], 0);
+        let update = &c["speed_update"];
+        assert_eq!(update["writer"], by);
+        assert_eq!(update["raw"], raw);
+        assert_eq!(update["age_states"], 0);
+        let now = update["states"].as_u64().unwrap();
+        assert!(now > previous);
+        previous = now;
+        for key in [
+            "raw",
+            "states",
+            "speed_raw",
+            "speed_states",
+            "speed_age_states",
+            "speed_writer",
+        ] {
+            assert_eq!(c["fill"][key], last["fill"][key]);
+        }
+        if n == 0 {
+            assert_eq!(c["shaft"]["status"], "running");
+            assert_eq!(c["fill"]["age_states"], 16519);
+        } else {
+            assert_eq!(c["shaft"]["status"], "stale");
+            assert_eq!(c["engine"]["status"], "stale");
+            assert!(c["engine"]["point"].is_null());
+            assert_eq!(c["shaft"]["completed"], 43);
+            assert!(c["shaft"]["rpm"].as_f64().unwrap() > 0.0);
+            assert!(c["fill"]["age_states"].as_u64().unwrap() > 350000);
+            assert!(read(&mut s, "word[0x26]") >= 0x333);
+            if n == 1 {
+                frozen = c["shaft"].clone();
+            }
+            assert_eq!(c["shaft"], frozen);
+        }
+    }
 }

@@ -1308,6 +1308,7 @@ impl Session {
         });
         let now = self.st().cpu.states;
         let speed_update = p.speed_update().map_or(Value::Null, |s| map([
+            ("writer", s.writer.to_string().into()),
             ("states", s.states.into()), ("raw", s.raw.into()),
             ("age_states", now.checked_sub(s.states).map_or(Value::Null, Value::from)),
         ]));
@@ -1315,6 +1316,7 @@ impl Session {
             ("states", f.states.into()), ("raw", f.raw.into()), ("reference", f.reference.into()),
             ("age_states", now.checked_sub(f.states).map_or(Value::Null, Value::from)),
             ("speed_states", f.speed_states.map_or(Value::Null, Value::from)),
+            ("speed_writer", f.speed_writer.map_or(Value::Null, |a| a.to_string().into())),
             ("speed_age_states", f.speed_states.and_then(|s| f.states.checked_sub(s)).map_or(Value::Null, Value::from)),
             ("load_q15", f.load_q15.into()), ("saturated", f.saturated.into()),
             ("speed_raw", f.speed_raw.into()), ("rpm", Value::Num(f.rpm)),

@@ -678,6 +678,74 @@ fn speed_update_does_not_refresh_an_older_fill() {
 }
 
 #[test]
+fn multiple_speed_sites_keep_the_fill_and_latest_writer_independent() {
+    // The fixture clears its own speed, then returns to the fill store.
+    let (mut s, profile) = with_tail(1000, 2000, 4, 2400, &[0xa1, 0, 0, 0x36, 0x27, 0xf7]);
+    let sites = r#"
+speed_writers = [
+  {writer="8:0x2004",next_pc="8:0x2008"},
+  {writer="8:0x200B",next_pc="8:0x200F"}
+]
+"#;
+    s.execute(Command::ChargePlant { profile: Some(profile.clone() + sites) }).unwrap();
+    run(&mut s, 3);
+    let first = plant(&s).fill().unwrap();
+    assert_eq!(first.speed_raw, 2400);
+    assert_eq!(first.speed_writer.unwrap().to_string(), "8:0x2004");
+    s.execute(Command::Snapshot { name: "before".into() }).unwrap();
+    run(&mut s, 1);
+    let zero = plant(&s).speed_update().unwrap();
+    assert_eq!(zero.raw, 0);
+    assert_eq!(zero.writer.to_string(), "8:0x200B");
+    assert_eq!(zero.states, s.cpu().unwrap().states);
+    assert_eq!(plant(&s).fill(), Some(first));
+    assert_eq!(plant(&s).publications(), 1);
+    run(&mut s, 2);
+    let second = plant(&s).fill().unwrap();
+    assert_eq!((second.speed_raw, second.speed_states, second.speed_writer), (0, Some(zero.states), Some(zero.writer)));
+    run(&mut s, 1);
+    assert!(plant(&s).speed_update().unwrap().states > zero.states);
+    assert_eq!(plant(&s).fill(), Some(second));
+    s.execute(Command::Restore { name: "before".into() }).unwrap();
+    assert_eq!(plant(&s).fill(), Some(first));
+    assert_eq!(plant(&s).speed_update().unwrap().raw, 2400);
+    // A wrong second fall-through must not inherit a first-site timestamp.
+    s.execute(Command::Reset).unwrap();
+    let wrong = sites.replacen("8:0x200F", "8:0x200E", 1);
+    s.execute(Command::ChargePlant { profile: Some(profile + &wrong) }).unwrap();
+    run(&mut s, 4);
+    assert_eq!(plant(&s).speed_update(), None);
+    assert_eq!(plant(&s).fill(), Some(first));
+}
+
+#[test]
+fn reject_mixed_duplicate_or_unmapped_speed_writers_atomically() {
+    let (mut s, base) = fixture(1000, 2000);
+    s.execute(Command::ChargePlant { profile: Some(base.clone()) }).unwrap();
+    run(&mut s, 3);
+    let before = s.execute(Command::Charge).unwrap();
+    let row = r#"{writer="8:0x2004",next_pc="8:0x2008"}"#;
+    let many = (0..9).map(|i| format!(r#"{{writer="8:0x21{i}0",next_pc="8:0x21{i}3"}}"#))
+        .collect::<Vec<_>>().join(",");
+    for bad in [
+        "[]".into(), "true".into(), "[true]".into(), format!("[{many}]"),
+        format!("[{row},{row}]"),
+        format!("[{row}]\nspeed_writer=\"8:0x2000\"\nspeed_next_pc=\"8:0x2004\""),
+        r#"[{writer="8:0x2000"}]"#.into(),
+        r#"[{writer="0x2000",next_pc="0x2004"}]"#.into(),
+        r#"[{writer="8:0x2008",next_pc="8:0x200B"}]"#.into(),
+        r#"[{writer="8:0x2004",next_pc="9:0x2008"}]"#.into(),
+        r#"[{writer="8:0x2004",next_pc="8:0x200C"}]"#.into(),
+        r#"[{writer="8:0x2004",next_pc="8:0x2008",extra=1}]"#.into(),
+        format!(r#"[{row},{{writer="5:0x2004",next_pc="5:0x2008"}}]"#),
+    ] {
+        let profile = format!("{base}\nspeed_writers={bad}");
+        assert!(s.execute(Command::ChargePlant { profile: Some(profile) }).is_err(), "{bad}");
+        assert_eq!(s.execute(Command::Charge).unwrap(), before);
+    }
+}
+
+#[test]
 fn optional_speed_site_requires_a_valid_bank_and_matching_fallthrough() {
     let (mut s, profile) = fixture(1000, 2000);
     let site = "\nspeed_writer = \"8:0x2004\"\nspeed_next_pc = \"8:0x2008\"\n";

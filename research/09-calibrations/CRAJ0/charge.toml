@@ -13,8 +13,11 @@ writer = "0:0x4031"
 next_pc = "0:0x4034"
 selected = "0x01A0"
 speed = "0x011C"
-speed_writer = "8:0x4006"
-speed_next_pc = "8:0x4009"
+# SP1 calculates speed. Z1 clears the same word independently of fill.
+speed_writers = [
+    { writer = "8:0x4006", next_pc = "8:0x4009" },
+    { writer = "8:0x3F99", next_pc = "8:0x3F9B" },
+]
 speed_counts_per_rpm = 4
 counts_per_lb = 4194304
 # Priority at 0:4031 with stock switches 1:4370 and 1:339E both set.
