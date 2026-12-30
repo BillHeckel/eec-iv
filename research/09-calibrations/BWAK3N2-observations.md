@@ -154,6 +154,19 @@ was publication 64, with an integral of 2465 and speed word 6400.
 This is a change between two estimates on the same selector arm,
 not a transition out of crank mode or evidence of combustion.
 
+**FACT (SC2, R2 only).** Watch both bytes of 1214 for writes from
+reset. After the clear at 8:2466 the byte initializer at 8:21CB wrote
+the high byte and then the low byte. The resulting 2097 is a seed,
+not a completion of the air calculation. In the early BG2 run its
+foreground fills have null source times. This is distinct from a
+calculation at state zero.
+
+Time the source at completion of 8:67A5 (next PC 8:67A9). The copy at
+8:67A9 is neither a new source nor a foreground publication. Time the
+publication at completion of 0:4FE7. The sector retains the source and
+publication it actually latched, even when a later calculation returns
+the same value. These are emulator event times, not sensor capture times.
+
 To reproduce the 1600 BG2 check, from `emulator/` set `BWAK3N2_ROM`
 to the absolute path of the unmodified compact stock image without an
 adjacent ledger. The [test](../../emulator/bench/tests/charge_bwak.rs)
@@ -293,13 +306,34 @@ waves resumed. Use shaft status, not the handoff flag, to infer motion.
 = 24576 with the SP2 stops. All 47 observed period calculations at
 0:3B2C matched `floor(20000000 / period)`. In the 800, 350 N m case,
 the next 013E store came from **0:3AAD**, returning to 0:3AAF. It cleared
-013E, not another period calculation. At that stop three views differed:
+013E, not another period calculation. The original single-site observer
+missed this clear. The [current profile](BWAK3N2/charge.toml) records
+both sites and preserves the speed paired with the earlier fill.
 
-| View | Counts | Meaning |
-|---|---:|---|
-| 013E | 0 | Current RAM after the clear |
-| `speed_update.raw` | 1679 | Last observed 0:3B2C result |
-| `fill.speed_raw` | 1899 | Speed at the last foreground fill, now stale |
+**FACT (Z2).** With the same 800, 350 N m setup, watch all writes to
+013E, not only value changes. The ninth period result was 1679. After
+the clear, RAM and `speed_update.raw` both read zero, with writer
+0:3AAD. The next zero store advanced the independent clock again.
+Neither write changed the last publication (14), its `fill.speed_raw`
+(1899 from 0:3B2C), or the frozen shaft (12 completed sectors).
+
+The firmware and simulated shaft do not share one expiry mechanism.
+At 0:3A88 the controller loads 1640. It branches to the clear path
+at 0:3A90 when that unsigned word reaches or exceeds 0x0333.
+In an independent repeat, 8:2F85 advanced 1640 by the background
+delta at 01AC. Successive polls saw 811 then 857 decimal, not an
+exact hit on 819. This is not the cell's 400000-state freshness test.
+
+**FACT (RT2, fixed inputs only).** Start at 1600 and 150 N m without
+feedback. Immediately after publication 10, stop both test generators
+with `set_pip_rpm` at zero and `set_hsi_wave` on pin 6 at zero Hz.
+At the first 0:3AAD clear, restore the two waves, independently
+repeating at 800, 1600 and 3200. The first positive-speed publications
+were respectively 12, 15 and 23. Earlier returning fills carried the
+clear's zero and timestamp. The first positive speed at 3200 was
+12795 counts, not a synthesized 12800. Fresh fills restored a
+conditional engine point, but none restarted the expired nine-sector
+shaft. This is a bench interruption test, not an engine restart model.
 
 **UNKNOWN.** Feedback exercised the controller's period response, not
 the alternate charge arms, real ignition, or a transition to sustained
@@ -413,6 +447,44 @@ at stores 10 and 46 reproduced with only two uninterrupted instruction
 budgets, split at the input request. The [local stock test](../../emulator/bench/tests/charge_bwak.rs)
 also checks integrated mass during the handoff and replays the 256 case.
 
+**FACT (FL2, R2 only).** Repeat the three 150 N m feedback requests
+and follow seven consecutive filter calls per request. On the observed
+path, 8:264F routed the packed channel 8 result to 0142. The two
+arithmetic shifts at 9:B1C6 and 9:B23B precede packing the target.
+At 9:B285, R36 held the prior 0096, R38 the target and R3A the
+parameter from 1:81C2 (1024). CB.0 was clear. At 8:2BDD, R42 matched
+the background delta `dt` at 01AC. For all 21 updates:
+
+1. The gain at 8:2BAF was `floor(dt × 65536 / (dt + 1024))`.
+2. The store at 9:B28A matched
+   `prior + trunc_toward_zero((target - prior) × gain / 65536)`.
+   The first delta was 64, giving gain 3855. The lower request added
+   436 counts, the higher subtracted 391 and the control added zero.
+3. The filtered high byte fed the 1:331A lookup. Using its observed
+   return in the C2 calculation reproduced the quotient and remainder
+   and the next published fill.
+
+This check covers only these signed gaps and elapsed counts. It does
+not generalize to a sub-count nonzero product, overflow, the first
+direct seed at 9:B264, or a different timer selection.
+
+**FACT (AX2).** With the 256 step, 0:5101 had staged 33129 in 1288
+after publication 15. At the next 9:C1CC, R40 still held the 012A
+copy (33222). Bit 7 of 0296 was clear, so execution went directly
+to 9:C1F3, skipping the local reload from 1288 and the axis writes.
+The copy at 8:6A74 caught up after publication 20. Do not substitute
+the newest normalized fill for every consumer's input or infer a
+physical spark event from this branch.
+
+**FACT (SC2, AS2 matrix).** Across 12 runs of 46 publications, 504
+samples had an active sector. In 100 its source time differed from
+that of the newest fill. In 43 of those the raw values were identical.
+The runner resolves each latch back to its actual publication by
+timestamp and checks the source time and word. With feedback, 150 N m
+and a 256 request, publication 15 was 9912 states after calculation.
+At publication 16 the active sector had latched that result 99804
+states after calculation. Neither age is a hardware delay estimate.
+
 **UNKNOWN.** These diagnostic input steps establish a software path,
 not a sensor identity, engineering unit, physical rate of change or
 verified running-mode charge. CA bit 7 stayed set at the sampled writes.
@@ -443,7 +515,11 @@ The on-chip request is independent of external converter channel 1.
 Each successful invocation prints a tab-separated header and 46 rows.
 Check `raw` against `latched_raw` on writes 15 and 16. The former belongs
 to the ECU, the latter to the simulated sector. `inferred_g` is per
-cylinder; `completed_kg` accumulates completed sectors. Unavailable
+cylinder; `completed_kg` accumulates completed sectors. The appended
+`source_age_states` measures calculation to foreground publication;
+`sector_source_age_states` measures the latched calculation to sector
+start. The latter need not refer to the current row's calculation.
+`speed_writer` and `speed_states` belong to the fill. Unavailable
 shaft fields remain empty while waiting for positive speed. The runner
 rejects a different image, a missing foreground stop, a rejected fill,
 a mismatched ratio or an unexpected shaft state rather than printing

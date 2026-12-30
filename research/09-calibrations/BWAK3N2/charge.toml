@@ -1,6 +1,6 @@
 # R2 compact stock only. No compatibility claim for race or full exports.
 name = "BWAK3N2 stock 3.5 L V6 4V"
-src = "FACT R2, C2, F2, A2, M2, V2 and SP2 in ../BWAK3N2-observations.md and ../8065-charge-scale.md. Specified geometry; count checked. INFERENCE crank role, Q22 lb, quarter rpm and clock. UNKNOWN other selector paths and real sensor timing."
+src = "FACT R2, C2, F2, A2, M2, V2, SP2, SC2 and Z2 in ../BWAK3N2-observations.md and ../8065-charge-scale.md. Specified geometry; count checked. INFERENCE crank role, Q22 lb, quarter rpm and clock. UNKNOWN other selector paths and real sensor timing."
 strategy = "v4-97cd14d271992419"
 calibration = "0233d5ba1598f3d4"
 states_per_second = 8000000
@@ -15,11 +15,15 @@ writer = "0:0x4FE7"
 next_pc = "0:0x4FEA"
 selected = "0x0156"
 speed = "0x013E"
-speed_writer = "0:0x3B2C"
-speed_next_pc = "0:0x3B2F"
+# SP2 period result and Z2 independent clear. Neither publishes a fill.
+speed_writers = [
+    { writer = "0:0x3B2C", next_pc = "0:0x3B2F" },
+    { writer = "0:0x3AAD", next_pc = "0:0x3AAF" },
+]
 speed_counts_per_rpm = 4
 counts_per_lb = 4194304
-# Only the observed CA.7 arm. No unconditional fallback.
+# SC2: time only the full calculation, not the startup byte initializer
+# or the subsequent copy into 0156. No unconditional selector fallback.
 sources = [
-    { name = "crank", word = "0x1214", flag = "0x00CA", bit = 7 },
+    { name = "crank", word = "0x1214", flag = "0x00CA", bit = 7, writer = "8:0x67A5", next_pc = "8:0x67A9" },
 ]

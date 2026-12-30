@@ -51,9 +51,20 @@ jq -ers --arg mode "$mode" --argjson adc "$adc" --argjson load "$load" '
     [range(length) | select($all[.].cmd=="set_ad")] as $steps |
     if ($idx|length)!=46 or $steps!=[$idx[9]+1] or $all[$steps[0]].applied!=true
       then error("missing observation or misplaced input") else . end |
+    # Match a sector by publication time, not by the raw word. Identical
+    # numbers can originate from different computations of the same arm.
+    INDEX($idx[] as $j | $all[$j].fill; .states|tostring) as $fills |
     [range(46) as $i | $idx[$i] as $k | $all[$k] as $c | $c.fill as $f |
+      $c.shaft.sector as $sector |
+      $fills[$c.shaft.latched_states|tostring] as $latched |
       if $all[$k-1].stop.by!="0:0x4FE7" or $c.publications!=$i+1 or $f.age_states!=0 or
          $f.source!="crank" or $f.reference!=5625 or
+         $f.source_writer!="8:0x67A5" or ($f.source_states|type)!="number" or
+         $f.source_states>$f.states or $f.source_age_states!=($f.states-$f.source_states) or
+         ($i>=4 and ($sector.source_writer!="8:0x67A5" or ($sector.source_states|type)!="number" or
+                     $latched.source_states!=$sector.source_states or $latched.raw!=$c.shaft.latched_raw or
+                     $sector.source_states>$c.shaft.latched_states or
+                     $c.shaft.latched_states>$sector.start_states or $sector.start_states>$f.states)) or
          $f.load_q15!=([$f.raw*32768/$f.reference,65535]|min|floor) or
          $f.rpm!=$f.speed_raw/4 or
          $c.feedback_active!=($mode=="feedback" and $i>=4) or
@@ -61,6 +72,11 @@ jq -ers --arg mode "$mode" --argjson adc "$adc" --argjson load "$load" '
         then error("unexpected write, source or shaft at sample \($i+1)") else . end |
       [$mode,$load,$adc,$c.publications,$f.states,$f.raw,$f.load_q15,$f.speed_raw,
        $f.grams_inferred,$c.shaft.latched_raw,$c.shaft.completed,$c.shaft.air_kg,
-       $c.shaft.rpm,$c.shaft.status]] |
+       $c.shaft.rpm,$c.shaft.status,$f.source_states,$f.source_age_states,
+       $c.shaft.latched_states,$sector.start_states,$sector.source_states,
+       (if $sector then $sector.start_states-$sector.source_states else null end),
+       $f.speed_writer,$f.speed_states]] |
     (["mode","load_Nm","target_ad8","write","states","raw","load_q15","speed_raw",
-      "inferred_g","latched_raw","sectors","completed_kg","shaft_rpm","status"], .[]) | @tsv'
+      "inferred_g","latched_raw","sectors","completed_kg","shaft_rpm","status",
+      "source_states","source_age_states","latched_states","sector_start_states","sector_source_states",
+      "sector_source_age_states","speed_writer","speed_states"], .[]) | @tsv'

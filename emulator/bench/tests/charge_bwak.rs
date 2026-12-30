@@ -66,6 +66,13 @@ fn read(s: &mut Session, expr: &str) -> f64 {
         .unwrap()
 }
 
+fn at(s: &mut Session, addr: &str) {
+    ask(s, json!({"cmd":"break","addr":addr}));
+    let r = ask(s, json!({"cmd":"run","instructions":300000}));
+    assert_eq!(r["stop"]["addr"], addr);
+    ask(s, json!({"cmd":"unbreak"}));
+}
+
 fn watch(s: &mut Session, addr: &str, condition: &str, writer: &str) {
     ask(
         s,
@@ -168,19 +175,171 @@ fn replay_endpoint(s: &mut Session) {
     }
 }
 
+// Stop directly after the tenth publication, before the downstream divide.
+fn at_tenth(s: &mut Session) {
+    let plan: Value = serde_json::from_str(&DATA.read("experiment.json")).unwrap();
+    ask(s, plan["observe"].clone());
+    for _ in 0..10 {
+        let r = ask(s, plan["sample"][0].clone());
+        assert_eq!(r["stop"]["by"], "0:0x4FE7");
+    }
+    ask(s, json!({"cmd":"unwatch"}));
+    assert_eq!(ask(s, json!({"cmd":"charge"}))["publications"], 10);
+}
+
+#[test]
+#[ignore = "set BWAK3N2_ROM to the unmodified compact stock R2 image"]
+fn signed_filter_updates_precede_the_lookup_and_source_completion() {
+    // FL2: three diagnostic requests, including a zero delta and both signs.
+    for (counts, target) in [(256, 18688_i64), (512, 11264), (768, 4608)] {
+        let mut s = dyno(150, 1600);
+        ask(&mut s, json!({"cmd":"charge_feedback","crank":0,"sync":6}));
+        at_tenth(&mut s);
+        ask(&mut s, json!({"cmd":"set_ad","channel":8,"counts":counts}));
+        let mut prior = 11264_i64;
+        for _ in 0..7 {
+            at(&mut s, "9:0xB285");
+            assert_eq!(read(&mut s, "word[0x0142]"), f64::from(counts * 64));
+            assert_eq!(read(&mut s, "R36"), prior as f64);
+            assert_eq!(read(&mut s, "R38"), target as f64);
+            assert_eq!(read(&mut s, "R3A"), 1024.0);
+            assert_eq!(read(&mut s, "byte[0xCB] & 1"), 0.0);
+            let dt = read(&mut s, "word[0x01AC]") as i64;
+            at(&mut s, "8:0x2BDD");
+            assert_eq!(read(&mut s, "R42"), dt as f64);
+            let gain = (dt << 16) / (dt + 1024);
+            at(&mut s, "8:0x2BAF");
+            assert_eq!(read(&mut s, "R3A"), gain as f64);
+            // In this sample range every nonzero product exceeds one Q16 unit.
+            let product = (target - prior) * gain;
+            assert!(product == 0 || product.abs() >= 65536);
+            prior += product / 65536;
+            watch(&mut s, "0x0096", "bank==9 && pc==0xB28D", "9:0xB28A");
+            assert_eq!(read(&mut s, "word[0x0096]"), prior as f64);
+            at(&mut s, "8:0x6784");
+            assert_eq!(read(&mut s, "byte[0x97]"), (prior >> 8) as f64);
+            let curve = read(&mut s, "R3C") as u64;
+            let multiplier = read(&mut s, "byte[0x084E]") as u64;
+            let dividend = curve * 5625 * multiplier / 256;
+            watch(&mut s, "0x1214", "bank==8 && pc==0x67A9", "8:0x67A5");
+            let t = ask(&mut s, json!({"cmd":"info"}))["states"].clone();
+            assert_eq!(read(&mut s, "R42"), (dividend % 30592) as f64);
+            let q = foreground(&mut s, dividend / 30592);
+            assert_eq!(q["fill"]["source_states"], t);
+        }
+    }
+}
+
+#[test]
+#[ignore = "set BWAK3N2_ROM to the unmodified compact stock R2 image"]
+fn staged_load_and_background_copy_are_distinct_at_the_spark_gate() {
+    // AX2: a changed ratio at the foreground divide need not be the word
+    // used by the next background consumer. Check before and after the copy.
+    let mut s = dyno(150, 1600);
+    ask(&mut s, json!({"cmd":"charge_feedback","crank":0,"sync":6}));
+    at_tenth(&mut s);
+    ask(&mut s, json!({"cmd":"set_ad","channel":8,"counts":256}));
+    watch(&mut s, "0x1214", "bank==8 && pc==0x67A9", "8:0x67A5");
+    let q = foreground(&mut s, 5687);
+    assert_eq!(q["publications"], 15);
+    assert_eq!(q["fill"]["load_q15"], 33129);
+    at(&mut s, "9:0xC1CC");
+    assert_eq!(read(&mut s, "word[0x1288]"), 33129.0);
+    assert_eq!(read(&mut s, "word[0x012A]"), 33222.0);
+    assert_eq!(read(&mut s, "R40"), 33222.0);
+    assert_eq!(read(&mut s, "byte[0x0296] & 128"), 0.0);
+    let branch = ask(&mut s, json!({"cmd":"run","instructions":1}));
+    assert_eq!(branch["pc"], "9:0xC1F3");
+    at(&mut s, "8:0x6A74");
+    assert_eq!(read(&mut s, "R24"), 33129.0);
+    assert_eq!(read(&mut s, "word[0x012A]"), 33222.0);
+    watch(&mut s, "0x012A", "bank==8 && pc==0x6A77", "8:0x6A74");
+    assert_eq!(read(&mut s, "word[0x012A]"), 33129.0);
+    assert_eq!(ask(&mut s, json!({"cmd":"charge"}))["publications"], 20);
+}
+
+#[test]
+#[ignore = "set BWAK3N2_ROM to the unmodified compact stock R2 image"]
+fn restored_fixed_inputs_can_refresh_the_ecu_but_not_restart_a_stale_shaft() {
+    // RT2: the first positive result depends on the period calculation, not
+    // the requested speed. No feedback pins are owned in this experiment.
+    for (rpm, first_positive, speed) in [(800, 12, 3200), (1600, 15, 6400), (3200, 23, 12795)] {
+        let mut s = dyno(150, 1600);
+        at_tenth(&mut s);
+        ask(
+            &mut s,
+            json!({"cmd":"set_pip_rpm","rpm":0,"pips_per_rev":3}),
+        );
+        ask(&mut s, json!({"cmd":"set_hsi_wave","pin":6,"hz":0}));
+        watch(&mut s, "0x013E", "bank==0 && pc==0x3AAF", "0:0x3AAD");
+        let stopped = ask(&mut s, json!({"cmd":"charge"}));
+        assert_eq!(stopped["publications"], 10);
+        assert_eq!(stopped["fill"]["speed_raw"], 6400);
+        assert_eq!(stopped["speed_update"]["raw"], 0);
+        assert_eq!(stopped["shaft"]["status"], "stale");
+        assert_eq!(stopped["shaft"]["completed"], 9);
+        waves(&mut s, rpm);
+        for n in 11..=first_positive {
+            let c = foreground(&mut s, 5703);
+            assert_eq!(c["publications"], n);
+            assert_eq!(c["shaft"], stopped["shaft"]);
+            let f = &c["fill"];
+            if n < first_positive {
+                assert_eq!(f["speed_raw"], 0);
+                assert_eq!(f["speed_writer"], "0:0x3AAD");
+                assert_eq!(f["speed_states"], stopped["speed_update"]["states"]);
+                assert_eq!(c["engine"]["status"], "stopped");
+            } else {
+                assert_eq!(f["speed_raw"], speed);
+                assert_eq!(f["speed_writer"], "0:0x3B2C");
+                assert_eq!(f["speed_states"], c["speed_update"]["states"]);
+                assert_eq!(c["engine"]["status"], "conditional");
+            }
+        }
+    }
+}
+
 #[test]
 #[ignore = "set BWAK3N2_ROM to the unmodified compact stock R2 image"]
 fn background_changes_ram_but_only_foreground_publishes() {
     let mut s = stock();
-    ask(&mut s, json!({"cmd":"run","instructions":200000}));
+    // SC2: two byte stores, not an earlier completion of the calculation.
+    ask(
+        &mut s,
+        json!({"cmd":"watch","addr":"0x1214","len":2,"on":"write"}),
+    );
+    let mut remaining = 200000;
+    for (site, byte, value) in [
+        ("8:0x2466", "0x1214", 0.0),
+        ("8:0x21CB", "0x1215", 2048.0),
+        ("8:0x21CB", "0x1214", 2097.0),
+    ] {
+        let r = ask(&mut s, json!({"cmd":"run","instructions":remaining}));
+        assert_eq!(r["stop"]["by"], site);
+        assert_eq!(r["stop"]["addr"], byte);
+        assert_eq!(read(&mut s, "word[0x1214]"), value);
+        remaining -= r["instructions"].as_u64().unwrap();
+    }
+    ask(&mut s, json!({"cmd":"unwatch"}));
+    ask(&mut s, json!({"cmd":"run","instructions":remaining}));
     stimulus(&mut s);
     let first = foreground(&mut s, 2097);
     assert_eq!(first["publications"], 1);
     assert_eq!(first["fill"]["speed_raw"], 0);
+    for field in [
+        "source_writer",
+        "source_states",
+        "source_age_states",
+        "source_age_now_states",
+    ] {
+        assert_eq!(first["fill"].get(field), Some(&Value::Null));
+    }
     ask(&mut s, json!({"cmd":"break","addr":"8:0x67A9"}));
     let r = ask(&mut s, json!({"cmd":"run","instructions":2000000}));
     assert_eq!(r["stop"]["addr"], "8:0x67A9");
     let before = ask(&mut s, json!({"cmd":"charge"}));
+    let calculated = ask(&mut s, json!({"cmd":"info"}))["states"].clone();
+    assert!(calculated.is_u64());
     assert_eq!(read(&mut s, "word[0x0156]"), 2097.0);
     assert_eq!(read(&mut s, "word[0x1214]"), 5703.0);
     ask(&mut s, json!({"cmd":"unbreak"}));
@@ -190,7 +349,10 @@ fn background_changes_ram_but_only_foreground_publishes() {
     assert_eq!(after["publications"], before["publications"]);
     assert_eq!(after["fill"]["states"], before["fill"]["states"]);
     assert_eq!(after["fill"]["raw"], 2097);
+    assert!(after["fill"]["source_states"].is_null());
     let next = foreground(&mut s, 5703);
+    assert_eq!(next["fill"]["source_writer"], "8:0x67A5");
+    assert_eq!(next["fill"]["source_states"], calculated);
     assert_eq!(
         next["publications"],
         after["publications"].as_u64().unwrap() + 1
@@ -352,6 +514,9 @@ fn rotating_ad_step_reaches_the_next_sector_through_the_actual_fill() {
         assert_eq!(before["fill"]["raw"], 5703);
         assert_eq!(before["feedback_active"], true);
         assert_eq!(before["shaft"]["status"], "running");
+        let old_source = &before["fill"]["source_states"];
+        assert!(old_source.is_u64());
+        let mut fifteenth = None;
         assert_eq!(read(&mut s, "word[0x0142]"), 32768.0);
         let mut step = plan["step"].clone();
         step["counts"] = json!(counts);
@@ -365,6 +530,12 @@ fn rotating_ad_step_reaches_the_next_sector_through_the_actual_fill() {
             assert_eq!(q["rejected"], 0);
             assert_eq!(f["source"], "crank");
             assert_eq!(f["age_states"], 0);
+            assert_eq!(f["source_writer"], "8:0x67A5");
+            assert_eq!(f["source_age_now_states"], f["source_age_states"]);
+            assert_eq!(
+                f["source_states"].as_u64().unwrap() + f["source_age_states"].as_u64().unwrap(),
+                f["states"]
+            );
             assert_eq!(read(&mut s, "word[0x1214]"), raw as f64);
             assert_eq!(read(&mut s, "word[0x0156]"), raw as f64);
             assert_eq!(f["reference"], 5625);
@@ -376,10 +547,26 @@ fn rotating_ad_step_reaches_the_next_sector_through_the_actual_fill() {
             if n < 15 || counts == 512 {
                 assert_eq!(raw, 5703);
             }
+            if n < 15 {
+                assert_eq!(&f["source_states"], old_source);
+            }
+            let sector = &q["shaft"]["sector"];
+            assert_eq!(sector["source_writer"], "8:0x67A5");
             if n == 15 {
                 assert_eq!(read(&mut s, "word[0x0142]"), f64::from(counts * 64));
                 assert_eq!(raw, first_raw);
                 assert_eq!(q["shaft"]["latched_raw"], 5703);
+                // Even the equal-value control has a new source completion.
+                assert!(f["source_states"].as_u64().unwrap() > old_source.as_u64().unwrap());
+                assert_eq!(&sector["source_states"], old_source);
+                fifteenth = Some(f.clone());
+            }
+            if n == 16 {
+                let prior = fifteenth.as_ref().unwrap();
+                assert_eq!(f["source_states"], prior["source_states"]);
+                assert_eq!(sector["source_states"], prior["source_states"]);
+                assert_eq!(q["shaft"]["latched_states"], prior["states"]);
+                assert_eq!(q["shaft"]["latched_raw"], first_raw);
             }
             if counts == 256 && (15..=17).contains(&n) {
                 // Check the integrated mass, not just the instantaneous
@@ -480,14 +667,49 @@ fn default_device_read_precedes_the_closed_selector_gate() {
 
 #[test]
 #[ignore = "set BWAK3N2_ROM to the unmodified compact stock R2 image"]
-fn feedback_expiry_is_not_a_fifteenth_publication_or_speed_refresh() {
+fn feedback_expiry_and_repeated_speed_clears_leave_the_last_fill_intact() {
     let mut s = dyno(350, 800);
     ask(&mut s, json!({"cmd":"charge_feedback","crank":0,"sync":6}));
-    watch(&mut s, "0x013E", "bank==0 && pc==0x3AAF", "0:0x3AAD");
+    // Z2: take every physical word write, not only changes or known sites.
+    ask(
+        &mut s,
+        json!({"cmd":"watch","addr":"0x013E","len":2,"on":"write"}),
+    );
+    for _ in 0..9 {
+        let r = ask(&mut s, json!({"cmd":"run","instructions":300000}));
+        assert_eq!(r["stop"]["by"], "0:0x3B2C");
+        assert_eq!(r["pc"], "0:0x3B2F");
+    }
+    let period = ask(&mut s, json!({"cmd":"charge"}));
+    assert_eq!(period["speed_update"]["raw"], 1679);
+    assert_eq!(period["speed_update"]["writer"], "0:0x3B2C");
+    assert_eq!(period["speed_update"]["age_states"], 0);
+    assert_eq!(period["publications"], 14);
+    assert_eq!(period["shaft"]["status"], "running");
+    let r = ask(&mut s, json!({"cmd":"run","instructions":2000000}));
+    assert_eq!(r["stop"]["by"], "0:0x3AAD");
+    assert_eq!(r["pc"], "0:0x3AAF");
     let c = ask(&mut s, json!({"cmd":"charge"}));
+    assert!(read(&mut s, "word[0x1640]") >= 0x333 as f64);
     assert_eq!(read(&mut s, "word[0x013E]"), 0.0);
-    assert_eq!(c["speed_update"]["raw"], 1679);
+    assert_eq!(c["speed_update"]["raw"], 0);
+    assert_eq!(c["speed_update"]["writer"], "0:0x3AAD");
+    assert_eq!(c["speed_update"]["age_states"], 0);
+    assert_eq!(
+        c["speed_update"]["states"],
+        ask(&mut s, json!({"cmd":"info"}))["states"]
+    );
     assert_eq!(c["fill"]["speed_raw"], 1899);
+    assert_eq!(c["fill"]["speed_writer"], "0:0x3B2C");
+    for key in [
+        "states",
+        "source_states",
+        "source_age_states",
+        "speed_states",
+        "speed_age_states",
+    ] {
+        assert_eq!(c["fill"][key], period["fill"][key]);
+    }
     assert_eq!(c["publications"], 14);
     assert_eq!(c["rejected"], 0);
     assert!(c["fill"]["age_states"].as_u64().unwrap() > 400000);
@@ -498,10 +720,18 @@ fn feedback_expiry_is_not_a_fifteenth_publication_or_speed_refresh() {
     let pins = ask(&mut s, json!({"cmd":"inputs"}));
     assert_eq!(pins["owned_hsi"], 65);
     assert_eq!(pins["waves"], json!([]));
-    ask(&mut s, json!({"cmd":"run","instructions":50000}));
+    let r = ask(&mut s, json!({"cmd":"run","instructions":300000}));
+    assert_eq!(r["stop"]["by"], "0:0x3AAD");
     let later = ask(&mut s, json!({"cmd":"charge"}));
     assert_eq!(later["shaft"], c["shaft"]);
     assert_eq!(later["publications"], 14);
-    assert_eq!(later["speed_update"]["states"], c["speed_update"]["states"]);
+    assert_eq!(later["speed_update"]["raw"], 0);
+    assert_eq!(later["speed_update"]["age_states"], 0);
+    assert!(
+        later["speed_update"]["states"].as_u64().unwrap()
+            > c["speed_update"]["states"].as_u64().unwrap()
+    );
+    assert_eq!(later["fill"]["states"], c["fill"]["states"]);
+    assert_eq!(later["fill"]["speed_raw"], 1899);
     replay_endpoint(&mut s);
 }
