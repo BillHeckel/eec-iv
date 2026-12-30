@@ -236,6 +236,9 @@ Reports the image and the machine. It takes no fields.
 |---|---|
 | `name` | the file name (the last part of the path) |
 | `size` | file size in bytes |
+| `bank_map` | CPU bank of each file slot in order, empty for an 8061 |
+| `short_bank` | CPU bank of the 48 KiB slot in a 216 KiB dump, otherwise `null` |
+| `states_per_second` | active machine state rate used for elapsed time, not an oscillator measurement or a rate inferred from the ROM |
 | `rom_start`, `rom_end` | the ROM window (writes there by the strategy are ignored) |
 | `image_first`, `image_last` | the addresses the file's bytes occupy; `poke_cal` works only here |
 | `hooks` | where the 2-D table lookup routine and the byte and word function searches were found (`null`: not found in this image) |

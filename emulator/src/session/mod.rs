@@ -1226,6 +1226,9 @@ impl Session {
             ("image_last", hex(img.last)),
             // The CPU bank of each file slot, in the export's order (empty on an 8061 image).
             ("bank_map", Value::List(img.info.bank_map.iter().map(|&b| Value::from(b)).collect())),
+            ("short_bank", img.layout.as_ref().and_then(|l| l.short).map_or(Value::Null, Value::from)),
+            // Active machine rate, not a frequency inferred from the dump size or its identity.
+            ("states_per_second", st.cpu.states_per_second().into()),
             (
                 "hooks",
                 map([

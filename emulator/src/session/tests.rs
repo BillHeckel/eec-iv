@@ -42,6 +42,24 @@ fn info_reports_the_mapping_and_no_a9l_features() {
 }
 
 #[test]
+fn info_reports_loaded_slot_and_active_state_rate_through_reset() {
+    let mut s = Session::new();
+    let layout = BankLayout { map: vec![9, 0, 1, 8], short: Some(9) };
+    let load = s.execute(Command::Load { path: "compact".into(), image: vec![0xff; 0x36000], layout: Some(layout) }).unwrap();
+    assert_eq!(load.get("short_bank").and_then(Value::as_i64), Some(9));
+    assert_eq!(load.get("states_per_second"), Some(&Value::from(s.cpu().unwrap().states_per_second())));
+    // This is a synthetic host clock, not a change to any ECU bytes.
+    s.cpu_mut().unwrap().bus.periph.states_per_second = 6_250_000;
+    s.execute(Command::Reset).unwrap();
+    let info = s.execute(Command::Info).unwrap();
+    assert_eq!(info.get("short_bank"), load.get("short_bank"));
+    assert_eq!(info.get("states_per_second").and_then(Value::as_i64), Some(6_250_000));
+    let flat = s.execute(Command::Load { path: "flat".into(), image: synthetic(), layout: None }).unwrap();
+    assert_eq!(flat.get("short_bank"), Some(&Value::Null));
+    assert_eq!(flat.get("states_per_second"), Some(&Value::from(s.cpu().unwrap().states_per_second())));
+}
+
+#[test]
 fn info_names_the_file_not_the_path() {
     let mut s = Session::new();
     let i = s.execute(Command::Load { path: "../roms/x/A9L.bin".into(), image: synthetic(), layout: None }).unwrap();
