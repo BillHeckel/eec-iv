@@ -121,6 +121,51 @@ fn disassemble_uses_one_8065_bank_for_both_text_and_bytes() {
 }
 
 #[test]
+fn word_direct_references_match_the_watch_and_last_writer() {
+    use crate::bus65::WordDirectA0::{IgnoredEvenBank, SelectsOddBank};
+    use crate::debug::WatchOn;
+    use crate::program::{loc_of, XrefKind};
+    let code = [
+        0xff, 0xfa, 0xe7, 0xfb, 0x00, // jump to 8:2100
+    ];
+    let body = [
+        0xa1, 0x34, 0x12, 0x30, // 2100: R30 = 1234
+        0xc0, 0x43, 0x30,       // 2104: store to word R43
+        0xa0, 0x43, 0x36,       // 2107: read word R43
+        0xb0, 0x43, 0x38,       // 210a: read byte R43
+        0x27, 0xfe,             // loop
+    ];
+    let at = |v: &Value, k| Addr::parse_loose(v.get(k).unwrap().as_str().unwrap()).unwrap();
+    for (mode, addr) in [(SelectsOddBank, 0x142u16), (IgnoredEvenBank, 0x42)] {
+        let mut s = Session::new();
+        let layout = BankLayout { map: vec![0, 1, 9, 8], short: Some(1) };
+        let mut image = vec![0xff; 0x36000];
+        image[0x28000..0x28000 + code.len()].copy_from_slice(&code);
+        image[0x28100..0x28100 + body.len()].copy_from_slice(&body);
+        s.execute(Command::Load { path: "word-direct".into(), image, layout: Some(layout) }).unwrap();
+        s.cpu_mut().unwrap().bus.x65.as_deref_mut().unwrap().word_direct_a0 = mode;
+        let p = s.program().unwrap();
+        let loc = |pc| loc_of(Some(8), pc);
+        let refs = |a| p.xrefs_to(a, 1).iter().map(|x| (x.from, x.kind, x.size)).collect::<Vec<_>>();
+        assert_eq!(refs(addr.into()), [(loc(0x2104), XrefKind::Write, 2), (loc(0x2107), XrefKind::Read, 2)]);
+        assert_eq!(refs(0x43), [(loc(0x210a), XrefKind::Read, 1)]);
+        let ops = |pc| p.operands(p.instr(loc(pc)).unwrap(), loc(pc));
+        assert_eq!(ops(0x2104).writes, [(addr.into(), 2)]);
+        assert_eq!(ops(0x2107).reads, [(addr.into(), 2)]);
+        s.execute(Command::Watch { addr: Addr::plain(addr), len: 2, on: WatchOn::Write, condition: None }).unwrap();
+        let run = s.execute(Command::Run(RunLength::Instructions(10))).unwrap();
+        let stop = run.get("stop").unwrap();
+        assert_eq!(at(stop, "by"), Addr::banked(8, 0x2104));
+        assert_eq!(at(stop, "addr"), Addr::plain(addr));
+        let lw = s.execute(Command::LastWriter { addr, len: 2 }).unwrap();
+        let writes = lw.get("writes").unwrap().as_list().unwrap();
+        assert_eq!(at(&writes[0], "pc"), Addr::banked(8, 0x2104));
+        s.execute(Command::Run(RunLength::Instructions(1))).unwrap();
+        assert_eq!(s.cpu().unwrap().bus.mem[0x36..0x38], [0x34, 0x12]);
+    }
+}
+
+#[test]
 fn info_names_the_file_not_the_path() {
     let mut s = Session::new();
     let i = s.execute(Command::Load { path: "../roms/x/A9L.bin".into(), image: synthetic(), layout: None }).unwrap();

@@ -379,7 +379,12 @@ impl Session {
         let img = self.img();
         img.program
             .get_or_init(|| {
-                let cpu = crate::machine_with_layout(&img.bytes, img.layout.as_ref())?;
+                let mut cpu = crate::machine_with_layout(&img.bytes, img.layout.as_ref())?;
+                // Rebuild from the original bytes, but preserve the profile's
+                // register-addressing rule. Do not copy live RAM or the current RB.
+                if let (Some(dst), Some(src)) = (cpu.bus.x65.as_deref_mut(), self.st().cpu.bus.x65.as_deref()) {
+                    dst.word_direct_a0 = src.word_direct_a0;
+                }
                 Ok(Arc::new(Program::build(&cpu.bus, &img.code)))
             })
             .as_ref()
