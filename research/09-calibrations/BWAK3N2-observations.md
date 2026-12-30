@@ -168,3 +168,85 @@ cargo test --locked -p eec-emu --test charge_plant
 **FACT (ID2).** The stock profile attached to R2 at 8000000 states/s
 but refused R3, R4 and R5 by identity, and R2 at 9000000 by clock.
 This is not a plant or a complete ledger for the other exports.
+
+## Conditional V6 cycle and loaded shaft
+
+**INFERENCE (mechanical model).** The [3.5 L V6 definition](../../emulator/definitions/engines/ford-duratec-3.5-24v-v6.toml)
+uses the [2008 24-valve example](https://www.myfordedge.com/specs/2008-ford-edge-specifications.php)
+for 92.5 mm bore, 86.7 mm stroke and 10.3:1 compression. This gives
+3495.78 cm³ from rounded dimensions. The [mechanical order](https://www.fordservicecontent.com/Ford_Content/vdirsnet/OwnerManual/Home/Content?variantid=6257&languageCode=en&countryCode=USA&Uid=G1774436&ProcUid=G1790388&userMarket=usa&div=f&vFilteringEnabled=False&buildtype=web)
+is 1, 4, 2, 5, 3, 6. These are reference choices, not identification
+of the vehicle, cylinder wiring or exact engine behind the calibration.
+See the definition for the rod assumption and the source of each field.
+
+The [cell](BWAK3N2/cell.toml) asks what work this air could support
+under stated conditions. Each eligible point passes the accepted mass
+and estimated speed to the existing 0.5 degree closed-cycle solver.
+For the [loaded shaft](BWAK3N2/shaft.toml), speed starts at the first
+rotating fill and then evolves independently. Each 120 degree sector
+latches the latest accepted mass and evaluates work at shaft speed.
+Pumping and [example friction](https://x-engineer.org/mechanical-efficiency-friction-mean-effective-pressure-fmep/)
+are subtracted from gross work. One cylinder's net work is the mean
+all-cylinder brake torque times 2π/3 radians, not six times that value.
+The pressure inputs set pumping work, not trapped air.
+
+**FACT (S2, simulator only).** Repeat FG2 with the engine, cell and
+shaft attached before running. Repeat the nine conditions on fresh
+loads with only the test brake changed from 150 to 350 N m. All 288
+foreground observations reproduced the air-only results, including
+their timestamps. There were 96 zero-speed observations with no cycle
+and 192 rotating points, each using 5703 counts (about 0.616750 g
+inferred). The higher load gave lower final shaft speed in all nine
+pairs. No simulated shaft timing was returned to the ECU in S2.
+
+For example, at channel 1 = 24576 and the 1600 setting, the first
+four stores had no motion. The fifth seeded both trajectories. On
+publication 16 the controller still reported 6400 counts and both
+conditional points gave 296.53 N m at 1600 rpm. The independent
+shaft projections differed:
+
+| Test brake (N m) | Shaft rpm | Completed sectors | Air through completed sectors (g) |
+|---:|---:|---:|---:|
+| 150 | 1794.04 | 11 | 6.784 |
+| 350 | 1529.10 | 10 | 6.168 |
+
+The [local regression](../../emulator/bench/tests/charge_bwak.rs)
+checks both endpoints and replays each command log. For a compact view,
+run this Bash example from `emulator/` after building the release bench
+and setting `BWAK3N2_ROM` as for BG2. Set `load=350` for the second run.
+
+```bash
+set -eo pipefail
+dir=../research/09-calibrations/BWAK3N2
+load=150
+jq -nc --arg path "${BWAK3N2_ROM:?Set BWAK3N2_ROM to the stock compact image}" \
+  --rawfile profile "$dir/charge.toml" --rawfile cell "$dir/cell.toml" \
+  --rawfile engine definitions/engines/ford-duratec-3.5-24v-v6.toml \
+  --rawfile shaft "$dir/shaft.toml" --arg load "$load" '
+  {cmd:"load",path:$path,image_hash:"fnv1a64:8b37c7ba93993560",
+   bank_map:[0,1,9,8],short_bank:1,states_per_second:8000000},
+  {cmd:"charge_plant",profile:$profile},
+  {cmd:"charge_engine",engine:$engine,
+   cell:($cell+"\n"+($shaft|sub("load_nm = 150";"load_nm = "+$load)))},
+  {cmd:"break",addr:"8:0x6A74"},{cmd:"run",instructions:2200000},{cmd:"unbreak"},
+  {cmd:"set_ext",channel:1,counts:24576},{cmd:"set_pip_rpm",rpm:1600,pips_per_rev:3},
+  {cmd:"set_hsi_pulse",pin:6,high_states:500000,low_states:100000},
+  {cmd:"watch",addr:"0x0156",len:2,on:"write",condition:"bank==0 && pc==0x4FEA"},
+  (range(16) as $n | {cmd:"run",instructions:400000},{cmd:"charge"})' |
+target/release/eec-bench --no-ledgers |
+jq -ers '
+  if any(.[]; .ok!=true or (.illegal//0)>0 or (.watchdog_resets//0)>0 or (.rejected//0)>0)
+    or .[4].stop.addr!="8:0x6A74" then error("load, boot or run failed") else . end |
+  [.[]|select(.cmd=="charge")] |
+  if map(.publications)!=[range(1;17)] or any(.[]; .fill.age_states!=0)
+    then error("missed foreground store") else . end |
+  (["write","raw","rpm","brake_Nm","shaft_rpm","sectors"],
+   (.[]|[.publications,.fill.raw,.fill.rpm,.engine.point.brake_nm,
+         .shaft.rpm,.shaft.completed])) | @tsv'
+```
+
+**UNKNOWN.** The controller stayed on the CA bit 7 arm. Neither its
+crank estimate nor a positive speed proves that a cylinder actually
+fired. Mixture, timing, thermal state, phasing, combined inertia and
+brake loads are experimental assumptions. No measured torque, self-start,
+stable idle or actuator correlation follows from this comparison.

@@ -67,6 +67,84 @@ fn plant(s: &Session) -> &eec_emu::charge::ChargePlant {
 const ENGINE: &str = include_str!("../definitions/engines/ford-modular-5.4-sohc-3v.toml");
 const CELL: &str = include_str!("../../research/09-calibrations/ODAL1FA/cell.toml");
 const SHAFT: &str = include_str!("../../research/09-calibrations/ODAL1FA/shaft.toml");
+const V6_ENGINE: &str = include_str!("../definitions/engines/ford-duratec-3.5-24v-v6.toml");
+const V6_CELL: &str = include_str!("../../research/09-calibrations/BWAK3N2/cell.toml");
+const V6_SHAFT: &str = include_str!("../../research/09-calibrations/BWAK3N2/shaft.toml");
+
+fn six_cylinder(raw: u16, reference: u16, tail: &[u8]) -> Session {
+    // Retain this generated program's own clock, mass and speed scales.
+    let (mut s, text) = with_tail(raw, reference, 6, 3200, tail);
+    let profile = text.replace("litres = 1.6", "litres = 3.5")
+        .replace("valves_per_cylinder = 2", "valves_per_cylinder = 4");
+    s.execute(Command::ChargePlant { profile: Some(profile) }).unwrap();
+    s.execute(Command::ChargeEngine {
+        engine: V6_ENGINE.into(), cell: format!("{V6_CELL}\n{V6_SHAFT}"),
+    }).unwrap();
+    s
+}
+
+#[test]
+fn six_cylinder_work_uses_selected_mass_and_one_sector_of_mean_torque() {
+    use eec_emu::charge::CycleStatus;
+    use std::f64::consts::PI;
+    let evaluate = |raw, reference| {
+        let mut s = six_cylinder(raw, reference, &[0x27, 0xfb]);
+        run(&mut s, 3);
+        let p = plant(&s);
+        let CycleStatus::Point(c) = p.cycle_at(s.cpu().unwrap().states) else { panic!("no cycle") };
+        assert_eq!(c.input.rpm, 1600.0);
+        let mass = f64::from(raw) * 0.45359237 / 1_000_000.0;
+        assert!((c.input.m_air - mass).abs() < 1e-15);
+        assert!((c.output.q_fuel_j - mass * 43_000_000.0 * 0.97 / 14.7).abs() < 1e-9);
+        let swept = PI * 0.0925_f64.powi(2) * 0.0867 / 4.0;
+        let speed = 1600.0 * PI * 0.0867 / 60.0;
+        let friction = 30_000.0 + 0.006 * c.output.pmax_pa + 5000.0 * speed + 85.0 * speed * speed;
+        let net = c.output.work_j - swept * (3000.0 + friction);
+        assert!((net - c.brake_nm * (2.0 * PI / 3.0)).abs() < 1e-9);
+        c
+    };
+    let a = evaluate(1200, 1500);
+    assert_eq!(a, evaluate(1200, 300)); // saturating the ratio changes no work
+    let b = evaluate(600, 1500);
+    assert!(a.output.work_j > b.output.work_j);
+    assert!(a.brake_nm > b.brake_nm);
+}
+
+#[test]
+fn six_cylinder_shaft_latches_each_mass_until_the_next_120_degree_boundary() {
+    use eec_emu::charge::ShaftStatus;
+    // The program itself switches R30 from 600 to 1200 just after
+    // publication one. Sector one must still use the original mass.
+    let mut s = six_cylinder(600, 1500, &[0xa1, 0xb0, 0x04, 0x30, 0x27, 0xf7]);
+    run(&mut s, 6);
+    let start = plant(&s).shaft().unwrap();
+    assert_eq!((start.latched_raw, plant(&s).fill().unwrap().raw), (600, 1200));
+    assert_eq!(start.completed, 0);
+    let mut order = Vec::new();
+    for _ in 0..110 {
+        seconds(&mut s, 0.001);
+        let r = plant(&s).shaft().unwrap();
+        assert_eq!(r.status, ShaftStatus::Running);
+        assert_eq!(r.completed, (r.angle_deg / 120.0).floor() as u64);
+        let initial_j = 0.5 * (1600.0 * std::f64::consts::PI / 30.0).powi(2);
+        assert!((r.kinetic_j - initial_j - r.brake_j + r.load_j).abs() < 1e-8);
+        assert!((r.load_j - 150.0 * r.angle_deg.to_radians()).abs() < 1e-9);
+        if r.completed > order.len() as u64 {
+            order.push(r.last_cylinder.unwrap());
+            let counts = 600 + 1200 * (r.completed - 1);
+            assert!((r.air_kg - counts as f64 * 0.45359237 / 1_000_000.0).abs() < 1e-15);
+            assert_eq!(r.latched_raw, 1200);
+            if order.len() == 6 { break }
+        }
+    }
+    assert_eq!(order, [1, 4, 2, 5, 3, 6]);
+    let before = s.execute(Command::Charge).unwrap();
+    // Do not silently select an incompatible engine or drop existing motion.
+    for engine in [ENGINE.to_string(), V6_ENGINE.replace("v = 4,", "v = 3,")] {
+        assert!(s.execute(Command::ChargeEngine { engine, cell: V6_CELL.into() }).is_err());
+        assert_eq!(s.execute(Command::Charge).unwrap(), before);
+    }
+}
 
 fn cell_session(raw: u16, reference: u16, speed: u16) -> Session {
     configured(raw, reference, speed, true, CELL.into())

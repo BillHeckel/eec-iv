@@ -760,6 +760,11 @@ motion. A stall, the projection boundary, signal loss, stale data or
 invalid math ends the experiment without automatic re-seeding. A reset
 clears the trajectory. Snapshots include the partial sector.
 
+For a second geometry, the [stock V6 example](../../research/09-calibrations/BWAK3N2-observations.md#conditional-v6-cycle-and-loaded-shaft)
+compares two brake loads at identical foreground stores. Its separate
+rate of 8,000,000 states/s, three pulses per revolution, six 120 degree sectors
+and guarded source are not settings for the V8.
+
 ### charge_feedback
 
 Optional timing experiment, not a starter or an actuator model. Attach
