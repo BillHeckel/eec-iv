@@ -1306,8 +1306,16 @@ impl Session {
             };
             map([("id", id.into()), ("scenario", src.into()), ("status", status.into()), ("point", point)])
         });
+        let now = self.st().cpu.states;
+        let speed_update = p.speed_update().map_or(Value::Null, |s| map([
+            ("states", s.states.into()), ("raw", s.raw.into()),
+            ("age_states", now.checked_sub(s.states).map_or(Value::Null, Value::from)),
+        ]));
         let fill = p.fill().map_or(Value::Null, |f| map([
             ("states", f.states.into()), ("raw", f.raw.into()), ("reference", f.reference.into()),
+            ("age_states", now.checked_sub(f.states).map_or(Value::Null, Value::from)),
+            ("speed_states", f.speed_states.map_or(Value::Null, Value::from)),
+            ("speed_age_states", f.speed_states.and_then(|s| f.states.checked_sub(s)).map_or(Value::Null, Value::from)),
             ("load_q15", f.load_q15.into()), ("saturated", f.saturated.into()),
             ("speed_raw", f.speed_raw.into()), ("rpm", Value::Num(f.rpm)),
             ("grams_inferred", Value::Num(f.grams)), ("cyl_air_kgh_inferred", Value::Num(f.cyl_air_kgh)),
@@ -1321,6 +1329,8 @@ impl Session {
             ("shaft", shaft),
             ("feedback_pins", p.feedback_pins().into()),
             ("feedback_active", p.feedback_active().into()),
+            ("speed_update", speed_update),
+            ("max_age_states", p.max_age_states().map_or(Value::Null, Value::from)),
             ("publications", p.publications().into()), ("rejected", p.rejected().into()), ("fill", fill),
         ])
     }

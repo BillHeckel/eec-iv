@@ -115,6 +115,74 @@ and absolute cylinder phase. The cycle still assumes fuel, combustion
 and spark conditions rather than measuring controller actuator delivery.
 The synthetic spin-up is not evidence of a start or sustained operation.
 
+## Speed and fill run on different schedules
+
+**FACT (SP6).** Use the FB6 test with 200 N m, channel 1 at 24576 and
+the P2, P3 and P4 seed pairs below. For each, compare fixed generators
+with explicit handoff in separate 0.5 s runs after seeding. Use log
+points rather than delays to pair the following operations:
+
+- At 0:3676 take the new 24-bit timestamp (005E high, 01D0 low word)
+  and the saved one (076E high, 076C low word). After 0:3676 and
+  0:367F, read the difference at 0:3684, before the history update.
+  All 306 differences matched 00CE high and 018A low, including nine
+  low-word wraps. An initial difference from zero is not a full period.
+- At 0:3429 the pointer was 1:AB14, and at 0:342F the unnormalized
+  numerator was 16875000. At 0:3444 the denominator in R3A:R38
+  matched 00CE:018A. After the call to 8:2C75, compare R34 at 0:344F
+  with 0186 at 0:3452. All 41 completed writes matched
+  `floor(16875000 / ticks)` for the sampled intervals (1175 to 17758
+  ticks). This is not a claim about the helper's zero, overflow or
+  wider-divisor cases.
+- At 0:50E5, 304 completed fills had the latest observed speed word
+  or zero before the first update. In 62 cases the latest speed store
+  was already more than 450000 states old. Do not use speed age for
+  fill freshness. The optional [writer timestamps](../../emulator/bench/README.md#distinguish-speed-age-from-fill-age)
+  preserve the distinction.
+
+**INFERENCE.** At the [model timer rate](8065-image-checks.md#timer-consumers-and-nominal-rates)
+of 281250 ticks/s and four input periods per revolution, rpm is
+`281250 × 60 / (4 × ticks)`. The observed numerator is exactly four
+times that coefficient, supporting quarter rpm independently of any
+displacement or charge assumption. This is an interval calculation with
+less frequent publication, not evidence of a particular smoothing filter.
+
+**Independent check (SW6).** In the fixed P3 condition, a four-byte
+read watch at 1:AB14 stopped first at 9:8F83 and 9:8F87, then at
+0:3429 and 0:342C. The latter two read the low and high words in bank
+1. Eight consecutive write stops at 0186 identified 0:344F. Last
+writers of both bytes agreed. The same check identified 0:3676 for
+018A and 018B, and 0:367F for 00CE. This does not exclude other paths.
+
+## Limits of the loaded projection
+
+**FACT (DUR6).** Repeat SP6 with 200 and 400 N m, each from a new
+load. Observe every 100 ms for two simulated seconds after introducing
+the generators. The samples are checkpoints, not transition times.
+Of 240 observations, 61 had a different latest speed timestamp from
+the one associated with the last fill. In 53, the raw speeds differed.
+The same 50 ms fill-age limit was used throughout.
+
+- **240 rpm seed:** all four shafts were stale by the 300 ms check.
+  With fixed generators the image continued, delivering 31 fills by
+  two seconds. With feedback it delivered two, then the model stopped
+  generating edges. The nominal one-sector spacing here is 62.5 ms,
+  already longer than the experiment's freshness budget.
+- **1200 rpm seed:** at 200 N m both projections were still moving
+  after two seconds. At 400 N m the open-loop shaft first reported
+  stalled at the 1700 ms check. With feedback it first reported stale
+  at 1800 ms. In that case publication 96 was the last, with speed
+  word 1567. A later speed write of 1103 did not refresh the fill.
+  The retained shaft value of about 200 rpm is the frozen projection
+  at expiry, not evidence of continuing rotation or a physical stall.
+- **3000 rpm seed:** both loads with and without feedback remained
+  within the shaft model's running domain through two seconds.
+
+**UNKNOWN.** The validity period of a real charge estimate during
+cranking. Stale is a simulator policy, not a diagnosed ECU fault.
+This sweep neither fits the freshness cutoff nor establishes stable
+idle, actual load capacity or closed-loop fuel delivery.
+
 ## Reproducing the input conditions
 
 **FACT (P0 to P7).** Use a fresh load for each condition. P0 and P1

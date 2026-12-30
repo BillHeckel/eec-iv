@@ -529,15 +529,20 @@ impl Runtime {
                 power::slot(&mut st.cpu, &mut st.plant, &mut st.power, Some(&mut sampler), |cpu| {
                     cursor.observe(cpu);
                     hook.exec(cpu);
-                    let publish = st.charge.as_ref().is_some_and(|p| p.at_writer(cpu));
+                    let writer = st.charge.as_ref().and_then(|p| p.writer_at(cpu));
                     let event = cpu.step();
                     if let Some(p) = st.charge.as_mut() {
-                        match event {
-                            Event::None if publish => {
+                        use crate::charge::Publication;
+                        match (event, writer) {
+                            (Event::None, Some(Publication::Fill)) => {
                                 p.published(cpu);
                                 p.drive_feedback(cpu);
                             }
-                            Event::WatchdogReset => p.restart(),
+                            (Event::None, Some(Publication::Speed)) => {
+                                p.speed_written(cpu);
+                                if p.feedback_due(cpu.states) { p.drive_feedback(cpu); }
+                            }
+                            (Event::WatchdogReset, _) => p.restart(),
                             _ if p.feedback_due(cpu.states) => p.drive_feedback(cpu),
                             _ => {}
                         }

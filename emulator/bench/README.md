@@ -663,6 +663,30 @@ and request `charge` after each completed store, not at its breakpoint.
   `cyl_air_kgh_inferred` is the equivalent flow at the sampled speed:
   grams × rpm × cylinders × 0.03. A publication is not a combustion event.
 
+#### Distinguish speed age from fill age
+
+To observe a separately scheduled speed writer, supply both optional
+banked profile keys `speed_writer` and `speed_next_pc`. Use a traced
+instruction and its fall-through in the same bank, distinct from the
+fill writer. This observation is passive. It does not replace the speed
+word, refresh a fill, or change the trajectory.
+
+- `speed_update` reports the latest observed completion as `states`,
+  `raw` and `age_states` at query time, even if the word did not change.
+  It is null without a configured and observed completion.
+- `fill.speed_states` records the completion known **at publication**
+  if its raw word matched. `fill.speed_age_states` counts from there to
+  publication, not to the query. Both are null without a matching
+  observation. A later speed write does not revise the stored fill.
+- `fill.age_states` measures time since publication at the query.
+  Only this age is compared with the cell's `max_age_states` (null
+  without a cell). Divide state counts by the load's states per second.
+  An expired shaft does not restart just because a later fill is fresh.
+
+These are completion times at named instructions. They cannot date the
+physical sensor event or rule out another unobserved writer of the same
+value. See [SP6](../../research/09-calibrations/ODAL1FA-observations.md#speed-and-fill-run-on-different-schedules).
+
 ### charge_engine
 
 After `charge_plant`, optionally supply an `engine/1` file and an independent

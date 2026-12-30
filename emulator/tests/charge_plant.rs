@@ -400,6 +400,80 @@ fn conditional_only_while_fresh_and_rotating() {
 }
 
 #[test]
+fn fresh_fill_after_a_gap_does_not_restart_the_shaft() {
+    // Deliberately shorter than one lap of this generated loop. A later
+    // store can support a point but cannot reconstruct the missing motion.
+    let cell = format!("{CELL}\n{SHAFT}").replace("max_age_ms = 50", "max_age_ms = 0.001");
+    let mut s = configured(1000, 1200, 2400, true, cell);
+    assert_eq!(plant(&s).max_age_states(), Some(6));
+    run(&mut s, 3);
+    let first = plant(&s).fill().unwrap().states;
+    run(&mut s, 2);
+    let second = plant(&s).fill().unwrap().states;
+    assert!(second > first + 6);
+    let stopped = plant(&s).shaft().unwrap();
+    assert_eq!(stopped.status, eec_emu::charge::ShaftStatus::Stale);
+    assert!(matches!(plant(&s).cycle_at(second), eec_emu::charge::CycleStatus::Point(_)));
+    run(&mut s, 10);
+    assert_eq!(plant(&s).shaft(), Some(stopped));
+    assert_eq!(plant(&s).publications(), 7);
+}
+
+#[test]
+fn speed_update_does_not_refresh_an_older_fill() {
+    // Initial speed comes from a different site. Subsequent speed writes
+    // by the loop, even unchanged ones, have their own completion times.
+    let (mut s, text) = with_tail(1000, 2000, 4, 2400, &[0xa1, 0xd0, 7, 0x36, 0x27, 0xf7]);
+    let site = "\nspeed_writer = \"8:0x200B\"\nspeed_next_pc = \"8:0x200F\"\n";
+    s.execute(Command::ChargePlant { profile: Some(text + site) }).unwrap();
+    run(&mut s, 3);
+    let first = plant(&s).fill().unwrap();
+    assert_eq!((first.speed_raw, first.speed_states), (2400, None));
+    run(&mut s, 1);
+    let update = plant(&s).speed_update().unwrap();
+    assert_eq!(update.raw, 2000);
+    assert_eq!(update.states, s.cpu().unwrap().states);
+    assert_eq!(plant(&s).fill(), Some(first));
+    run(&mut s, 2);
+    let second = plant(&s).fill().unwrap();
+    assert_eq!((second.speed_raw, second.speed_states), (2000, Some(update.states)));
+    s.execute(Command::Snapshot { name: "two".into() }).unwrap();
+    run(&mut s, 1);
+    assert!(plant(&s).speed_update().unwrap().states > second.states);
+    let status = s.execute(Command::Charge).unwrap();
+    let f = status.get("fill").unwrap();
+    assert_eq!(f.get("speed_age_states").unwrap().as_i64(), Some((second.states - update.states) as i64));
+    assert_eq!(f.get("age_states").unwrap().as_i64(), Some((s.cpu().unwrap().states - second.states) as i64));
+    assert_eq!(status.get("speed_update").unwrap().get("age_states").unwrap().as_i64(), Some(0));
+    s.execute(Command::Restore { name: "two".into() }).unwrap();
+    assert_eq!(plant(&s).speed_update(), Some(update));
+    s.execute(Command::Reset).unwrap();
+    assert_eq!(plant(&s).speed_update(), None);
+}
+
+#[test]
+fn optional_speed_site_requires_a_valid_bank_and_matching_fallthrough() {
+    let (mut s, profile) = fixture(1000, 2000);
+    let site = "\nspeed_writer = \"8:0x2004\"\nspeed_next_pc = \"8:0x2008\"\n";
+    s.execute(Command::ChargePlant { profile: Some(profile.clone() + site) }).unwrap();
+    for suffix in [
+        "\nspeed_writer = \"8:0x2004\"".into(), "\nspeed_next_pc = \"8:0x2008\"".into(),
+        site.replace("8:0x2008", "0:0x2008"), site.replace("8:", "5:"),
+        site.replace("0x2004", "0x2008").replace("next_pc = \"8:0x2008", "next_pc = \"8:0x200B"),
+    ] {
+        assert!(s.execute(Command::ChargePlant { profile: Some(profile.clone() + &suffix) }).is_err());
+    }
+    run(&mut s, 3);
+    assert_eq!(plant(&s).fill().unwrap().speed_states, Some(plant(&s).speed_update().unwrap().states));
+    s.execute(Command::Reset).unwrap();
+    s.execute(Command::ChargePlant { profile: Some(profile + &site.replace("0x2008", "0x2007")) }).unwrap();
+    run(&mut s, 3);
+    assert_eq!(plant(&s).speed_update(), None);
+    assert_eq!(plant(&s).fill().unwrap().speed_states, None);
+    assert_eq!(plant(&s).fill().unwrap().rpm, 1000.0);
+}
+
+#[test]
 fn sample_after_the_store_including_repeated_identical_writes() {
     let (mut s, profile) = fixture(1000, 2000);
     s.execute(Command::ChargePlant { profile: Some(profile) }).unwrap();
