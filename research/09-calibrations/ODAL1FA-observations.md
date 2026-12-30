@@ -403,6 +403,35 @@ used in a sector. Compare the selector and latch, not just the meter.
 **UNKNOWN:** calibrated physical input levels, actual air mass,
 actuator response and whether any of these transients occurs in a car.
 
+## The background copy and flow are separate events
+
+**FACT (O8).** In the same 24 O3 trials, watch 10BC and 132E as
+well as 10BA. At 8:3533 the active value is loaded for the copy at
+8:3537. The later [A6 calculation](8065-charge-scale.md) uses the
+speed at 8:371E, reads the saved value at 8:3727, then stores the
+flow at 8:3738. Across 1536 selected publications the saved word
+differed 1326 times. The stored flow differed 1272 times from
+recomputing it with the current selected word and speed. The latter
+is a counterfactual, not an arithmetic error. All 243 distinct
+observed background results represented at these stops agreed with
+the integer calculation on their original operands.
+
+Seven observations fell between the return from a copy and the
+next flow store. Six were hidden by identical charge words. For
+the other, use 3000, feedback, 400 N m, 32768 after write eight.
+After write 52 watch 0186, 10BC, 132E and 10BA together. The speed
+changed first. The copy then held 6554. At write 53 the live value
+also read 6554, yet flow was still 17209, from 6166 and 11432.
+Only after 8:3738 did flow become 18367, from 6554 and 11479.
+At write 54 the controller selected 5965 while the saved word
+and flow retained the previous pair.
+
+**INFERENCE.** A sample of three words taken at a single instant
+need not describe a single calculation. Do not reconstruct the
+plant's cylinder charge by inverting flow, using the saved word
+or dividing by the newest independent speed. **UNKNOWN:** physical
+alignment between these tasks and actual intake events.
+
 ## Which calculation supplied the current cylinder
 
 **FACT (O7, simulation).** With the O3 local inputs, repeat

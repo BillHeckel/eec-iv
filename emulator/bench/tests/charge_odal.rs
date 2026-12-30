@@ -1,4 +1,4 @@
-//! Local-image regressions for S6, FB6 and O1 through O7. No ROM in
+//! Local-image regressions for S6, FB6 and O1 through O8. No ROM in
 //! the test or executable. The recipe contains only bench requests.
 use eec_bench::{handle_line, parse_command, replay};
 use eec_emu::session::{BankLayout, Command, Session};
@@ -462,6 +462,63 @@ fn converter_step_reaches_the_filter_but_selection_and_latching_are_separate() {
             assert_eq!(tenth["shaft"]["latched_states"], ninth["fill"]["states"]);
             assert_eq!(tenth["shaft"]["latched_raw"], raw);
         }
+    }
+}
+
+#[test]
+#[ignore = "set ODAL1FA_ROM to the local, original compact R6 image"]
+fn a_saved_word_does_not_date_the_background_flow_or_publish_air() {
+    let (mut s, plan) = begin_cell(true, 3000, 400, false);
+    request(&mut s, &plan["observe"][1]);
+    for n in 1..=52 {
+        let hit = request(&mut s, &plan["sample"][0]);
+        assert_eq!(hit["stop"]["by"], "0:0x50E1");
+        if n == 8 {
+            let q = request(&mut s, &json!({"cmd":"set_ext","channel":1,"counts":32768}));
+            assert_eq!(q["applied"], true);
+        }
+    }
+    for addr in ["0x0186", "0x10BC", "0x132E"] {
+        request(
+            &mut s,
+            &json!({"cmd":"watch","on":"write","addr":addr,"len":2}),
+        );
+    }
+    let old_flow = 6166_u64 * 8 * 11432 / 32768;
+    let new_flow = 6554_u64 * 8 * 11479 / 32768;
+    for (by, next, states, count, selected, saved, flow) in [
+        ("0:0x344F", "0:0x3452", 4169566, 52, 6554, 6166, old_flow),
+        ("8:0x3537", "8:0x353B", 4192327, 52, 6554, 6554, old_flow),
+        ("0:0x50E1", "0:0x50E5", 4196229, 53, 6554, 6554, old_flow),
+        ("8:0x3738", "8:0x373C", 4202819, 53, 6554, 6554, new_flow),
+        ("0:0x50E1", "0:0x50E5", 4243205, 54, 5965, 6554, new_flow),
+    ] {
+        let event = request(&mut s, &plan["sample"][0]);
+        assert_eq!(event["stop"]["by"], by);
+        assert_eq!(event["pc"], next);
+        assert_eq!(word(&mut s, "states"), states);
+        assert_eq!(word(&mut s, "word[0x10BA]"), selected);
+        assert_eq!(word(&mut s, "word[0x10BC]"), saved);
+        assert_eq!(word(&mut s, "word[0x132E]"), flow);
+        assert_eq!(word(&mut s, "word[0x0186]"), 11479);
+        let c = request(&mut s, &json!({"cmd":"charge"}));
+        assert_eq!(c["publications"], count);
+        assert_eq!(c["rejected"], 0);
+        assert_eq!(c["fill"]["raw"], selected);
+        assert_eq!(
+            c["fill"]["speed_raw"],
+            if count == 52 { 11432 } else { 11479 }
+        );
+        assert_eq!(
+            c["fill"]["states"],
+            match count {
+                52 => 4149246,
+                53 => 4196229,
+                _ => 4243205,
+            }
+        );
+        let air = c["engine"]["point"]["air_kg"].as_f64().unwrap();
+        assert!((air - selected as f64 * 0.45359237 / 4194304.0).abs() < 1e-14);
     }
 }
 
