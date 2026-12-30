@@ -304,6 +304,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         fields: &[f("crank", "integer 0-7", Required, "square-wave HSI"), f("sync", "integer 0-7", Required, "one-sector-low HSI")],
     },
     CommandSpec { name: "charge", about: "Read the last completed cylinder fill estimate, source and optional cycle.", fields: &[] },
+    CommandSpec { name: "charge_sectors", about: "Read recent completed mechanical sectors with their own fill, cylinder and work.", fields: &[] },
     CommandSpec {
         name: "plant_files",
         about: "The engine and vehicle files the engine plant runs the strategy on, by id (definitions/engines/, definitions/vehicles/); a field left out is the ledger's link. A running engine plant is rebuilt on them. Replies with the files in use and those on offer.",
@@ -1433,6 +1434,7 @@ pub fn parse_command(request: &Json, base: &Path) -> Result<Command, String> {
         "charge_engine" => Command::ChargeEngine { engine: a.req("engine", charge_text)?, cell: a.req("cell", charge_text)? },
         "charge_feedback" => Command::ChargeFeedback { crank: a.req("crank", |v| ranged(v, 0, 7))?, sync: a.req("sync", |v| ranged(v, 0, 7))? },
         "charge" => Command::Charge,
+        "charge_sectors" => Command::ChargeSectors,
         "plant_files" => {
             let id = |v: &Json| v.as_str().filter(|s| !s.is_empty() && s.len() <= 64).map(str::to_string).ok_or_else(|| "a file id (1 to 64 characters)".to_string());
             Command::PlantFiles { engine: a.opt("engine", id)?, vehicle: a.opt("vehicle", id)? }

@@ -692,6 +692,72 @@ fn source_site(profile: &str, fields: &str) -> String {
 }
 
 #[test]
+fn completed_history_wraps_without_losing_order_or_relabeling_old_fills() {
+    use eec_emu::charge::SECTOR_HISTORY;
+    let mut s = configured(1000, 1200, 8000, true, V8.loaded_cell());
+    let empty = s.execute(Command::ChargeSectors).unwrap();
+    assert_eq!(empty.get("completed").unwrap().as_i64(), Some(0));
+    assert!(empty.get("sectors").unwrap().as_list().unwrap().is_empty());
+    seconds(&mut s, 0.17);
+    let p = plant(&s);
+    let count = p.shaft().unwrap().completed;
+    assert!(count > SECTOR_HISTORY as u64);
+    let entries: Vec<_> = p.completed_sectors().collect();
+    assert_eq!(entries.len(), SECTOR_HISTORY);
+    let first = count - SECTOR_HISTORY as u64 + 1;
+    for (i, &(row, arm)) in entries.iter().enumerate() {
+        assert_eq!(row.number, first + i as u64);
+        assert_eq!(row.cylinder, [1,3,7,2,6,5,4,8][(row.number as usize - 1) % 8]);
+        assert_eq!(arm, "direct");
+        assert_eq!(row.fill.raw, 1000);
+        assert!(row.fill.states <= row.start_states && row.start_states < row.end_states);
+        if i > 0 {
+            assert_eq!(row.start_states, entries[i-1].0.end_states);
+            assert_eq!(row.start_rpm, entries[i-1].0.end_rpm);
+        }
+        let delta = 0.5 * (row.end_rpm.powi(2) - row.start_rpm.powi(2)) * (std::f64::consts::PI / 30.0).powi(2);
+        assert!((delta - row.brake_j + row.load_j).abs() < 1e-8);
+    }
+    let current = p.sector().unwrap();
+    assert_eq!(entries.last().unwrap().0.end_states, current.start_states);
+    let reply = s.execute(Command::ChargeSectors).unwrap();
+    assert_eq!(reply.get("omitted").unwrap().as_i64(), Some((first - 1) as i64));
+    assert_eq!(reply.get("sectors").unwrap().as_list().unwrap().len(), SECTOR_HISTORY);
+    assert_eq!(s.execute(Command::ChargeSectors).unwrap(), reply);
+    s.execute(Command::Snapshot { name: "full".into() }).unwrap();
+    run(&mut s, 50000);
+    let after = s.execute(Command::ChargeSectors).unwrap();
+    assert_ne!(after, reply);
+    s.execute(Command::Restore { name: "full".into() }).unwrap();
+    assert_eq!(s.execute(Command::ChargeSectors).unwrap(), reply);
+    run(&mut s, 12000);
+    s.execute(Command::ChargeSectors).unwrap();
+    run(&mut s, 38000);
+    assert_eq!(s.execute(Command::ChargeSectors).unwrap(), after);
+    s.execute(Command::Reset).unwrap();
+    assert_eq!(s.execute(Command::ChargeSectors).unwrap(), empty);
+}
+
+#[test]
+fn terminal_partial_travel_is_not_a_completed_cylinder() {
+    let mut s = shaft(0, false, 200);
+    run(&mut s, 3);
+    let original = plant(&s).fill().unwrap();
+    seconds(&mut s, 0.06);
+    let p = plant(&s);
+    let r = p.shaft().unwrap();
+    assert_eq!(r.status, eec_emu::charge::ShaftStatus::Stale);
+    assert!(r.completed > 0 && r.angle_deg > r.completed as f64 * 90.0);
+    assert_eq!(p.completed_sectors().count() as u64, r.completed);
+    assert!(p.completed_sectors().all(|(row, _)| row.fill==original && row.misfire));
+    assert!(p.completed_sectors().last().unwrap().0.end_states < r.stale_after_states.unwrap());
+    assert_eq!(r.burned, 0);
+    let before = s.execute(Command::ChargeSectors).unwrap();
+    seconds(&mut s, 0.04);
+    assert_eq!(s.execute(Command::ChargeSectors).unwrap(), before);
+}
+
+#[test]
 fn sector_preserves_the_selected_arm_until_a_mechanical_crossing() {
     use std::f64::consts::PI;
     // Same mass, two arms. The generated program clears the selector by
@@ -729,6 +795,10 @@ fn sector_preserves_the_selected_arm_until_a_mechanical_crossing() {
     assert_eq!(p.shaft().unwrap().completed, 1);
     let next = p.sector().unwrap();
     assert_eq!((next.source, next.cylinder), ("fallback", 3));
+    let (done, name) = p.completed_sectors().next().unwrap();
+    assert_eq!(name, "direct");
+    assert_eq!(done.fill, first);
+    assert_eq!(done.end_states, next.start_states);
     assert_eq!(next.fill.source_states, None);
     assert_eq!(next.start_states, crossing);
     assert!(next.fill.states <= next.start_states);
@@ -736,6 +806,7 @@ fn sector_preserves_the_selected_arm_until_a_mechanical_crossing() {
     let later = s.execute(Command::Charge).unwrap();
     s.execute(Command::Restore { name: "split".into() }).unwrap();
     assert_eq!(plant(&s).sector().unwrap().fill, first);
+    assert_eq!(plant(&s).completed_sectors().count(), 0);
     seconds(&mut s, 0.015);
     assert_eq!(s.execute(Command::Charge).unwrap(), later);
     s.execute(Command::Reset).unwrap();

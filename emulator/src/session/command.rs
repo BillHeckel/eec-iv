@@ -270,6 +270,7 @@ pub enum Command {
     /// Transfer a matching pair of simulated timing inputs to shaft angle.
     ChargeFeedback { crank: u8, sync: u8 },
     Charge,
+    ChargeSectors,
     /// Change engine controls (and report the engine's state). Needs the engine plant.
     Engine(EngineSettings),
     /// Read bytes; `addr` may name an 8065 bank (`1:0x2132`).
@@ -765,7 +766,7 @@ impl Command {
                 put("crank", (*crank).into());
                 put("sync", (*sync).into());
             }
-            Command::Charge => {}
+            Command::Charge | Command::ChargeSectors => {}
             Command::PlantFiles { engine, vehicle } => {
                 if let Some(e) = engine {
                     put("engine", e.clone().into());
@@ -1179,6 +1180,7 @@ impl Command {
             Command::Info
             | Command::Inputs
             | Command::Charge
+            | Command::ChargeSectors
             | Command::Outputs { .. }
             | Command::Read { .. }
             | Command::ReadWord { .. }
@@ -1333,6 +1335,7 @@ impl Command {
             Command::ChargeEngine { .. } => "charge_engine",
             Command::ChargeFeedback { .. } => "charge_feedback",
             Command::Charge => "charge",
+            Command::ChargeSectors => "charge_sectors",
             Command::Engine(_) => "engine",
             Command::Read { .. } => "read",
             Command::ReadWord { .. } => "read_word",

@@ -3,6 +3,7 @@
 use super::cell::Cell;
 use super::{field, ChargeError, ChargePlant, CycleStatus, Fill};
 use crate::toml::Value;
+use std::collections::VecDeque;
 use std::f64::consts::PI;
 
 #[derive(Clone, Debug)]
@@ -79,6 +80,25 @@ pub struct ChargeSector<'a> {
     pub misfire: bool,
 }
 
+/// Bounded independently of run duration and debugger query frequency.
+pub const SECTOR_HISTORY: usize = 32;
+
+/// Completed model travel only. Fractional sectors, terminal or not,
+/// belong to the current projection and are not included here.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CompletedSector {
+    pub number: u64,
+    pub cylinder: u32,
+    pub start_states: u64,
+    pub end_states: u64,
+    pub fill: Fill,
+    pub start_rpm: f64,
+    pub end_rpm: f64,
+    pub brake_j: f64,
+    pub load_j: f64,
+    pub misfire: bool,
+}
+
 /// Use the timing generator's rounding for angular events. Never round
 /// a sector duration separately or feed the rounded time into the motion.
 pub(super) fn state_at(origin: u64, clock: u64, elapsed_s: f64) -> u64 {
@@ -89,6 +109,7 @@ pub(super) fn state_at(origin: u64, clock: u64, elapsed_s: f64) -> u64 {
 pub(super) struct Rotor {
     reading: ShaftReading,
     latched: Option<Fill>,
+    history: VecDeque<CompletedSector>,
     // All partial-sector results are recomputed from this anchor. A stop,
     // query or split run does not round time or re-sample the cylinder.
     start_s: f64,
@@ -121,6 +142,7 @@ impl Rotor {
                 latched_states: f.states, latched_raw: f.raw,
             },
             latched: None,
+            history: VecDeque::new(),
             start_s: 0.0, omega, prior_j: 0.0, torque: 0.0, misfire: true, mass_kg: 0.0,
         };
         if omega >= d.limit {
@@ -184,7 +206,19 @@ impl Rotor {
                 r.status = state;
                 return;
             }
-            r.last_cylinder = Some(d.order[(r.completed % d.order.len() as u64) as usize]);
+            // Record the completed cylinder before latching a possible
+            // replacement. A single advance can span multiple boundaries.
+            let Some(used) = self.latched else { r.status = Invalid; return };
+            let cylinder = d.order[(r.completed % d.order.len() as u64) as usize];
+            if self.history.len() == SECTOR_HISTORY { self.history.pop_front(); }
+            self.history.push_back(CompletedSector {
+                number: r.completed + 1, cylinder,
+                start_states: state_at(r.origin_states, clock, self.start_s),
+                end_states: state_at(r.origin_states, clock, edge),
+                fill: used, start_rpm: self.omega * 30.0 / PI, end_rpm: r.rpm,
+                brake_j: self.torque * step, load_j: d.load * step, misfire: self.misfire,
+            });
+            r.last_cylinder = Some(cylinder);
             r.completed += 1;
             r.burned += u64::from(!self.misfire);
             r.air_kg += self.mass_kg;
@@ -207,6 +241,13 @@ impl ChargePlant {
 
     pub fn shaft(&self) -> Option<ShaftReading> {
         self.rotor.as_ref().map(|r| r.reading)
+    }
+
+    /// Oldest to newest. Resolve the selector against this same profile,
+    /// never by comparing air values or consulting the current RAM flags.
+    pub fn completed_sectors(&self) -> impl Iterator<Item = (&CompletedSector, &str)> {
+        self.rotor.iter().flat_map(|r| r.history.iter())
+            .map(|e| (e, self.profile.sources[e.fill.source].name.as_str()))
     }
 
     /// Preserve the source and timing as they were when the sector began.

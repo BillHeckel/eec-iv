@@ -840,6 +840,28 @@ a sector is evaluated. The following three times can be different:
   readings of controller commands. When the projection stops, this
   record freezes with it. A later point does not update the record.
 
+### charge_sectors
+
+Send `{"cmd":"charge_sectors"}` to read the last 32 completed
+mechanical sectors, oldest first, without advancing or consuming
+them. There is one record per full sector, not per ECU publication.
+Use `number` (one-based) to join overlapping queries. `completed` is
+the lifetime count for the current projection and `omitted` counts
+older rows outside the buffer. If that count exceeds the last number
+you recorded, there is a gap. A new projection starts a new history.
+`configured` is false if there is no shaft configuration.
+
+Each row gives the cylinder, start/end model states and rpm, the
+publication (`fill_states`, `raw`, `source`), optional calculation
+site and time (`source_writer`, `source_states`), inferred `air_kg`,
+model `misfire` and signed `brake_j` and resisting `load_j`. Energies
+are per sector, not cumulative. These are results of the experimental
+cell. Compare complete mass to `shaft.air_kg`, but add the partial
+sector before comparing accumulated work. A stop in a sector does not
+complete that cylinder. Snapshots retain the bounded history.
+
+### Shaft expiry
+
 For a stale shaft, `shaft.stale_after_states` is the inclusive machine
 state through which travel was integrated. It is the last pre-gap fill's
 timestamp plus the cell age limit. Later fills may support new conditional

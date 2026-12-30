@@ -1,4 +1,4 @@
-//! Local-image regressions for S6, FB6 and O1 through O8. No ROM in
+//! Local-image regressions for S6, FB6 and O1 through O9. No ROM in
 //! the test or executable. The recipe contains only bench requests.
 use eec_bench::{handle_line, parse_command, replay};
 use eec_emu::session::{BankLayout, Command, Session};
@@ -539,6 +539,7 @@ fn identical_air_words_can_describe_distinct_calculations_and_sectors() {
         let r = &c["shaft"];
         let sector = &r["sector"];
         if n == 29 {
+            assert_eq!(r["completed"], 27);
             assert_eq!(c["fill"]["raw"], 5700);
             assert_eq!(r["latched_raw"], 5700);
             assert_eq!(c["fill"]["source_states"], 4962420);
@@ -554,6 +555,27 @@ fn identical_air_words_can_describe_distinct_calculations_and_sectors() {
         if n == 30 {
             assert_eq!(sector["source_states"], previous["source_states"]);
             assert_eq!(r["latched_states"], previous["states"]);
+            let h = request(&mut s, &json!({"cmd":"charge_sectors"}));
+            assert_eq!(h["completed"], 29);
+            assert_eq!(h["omitted"], 0);
+            let rows = h["sectors"].as_array().unwrap();
+            assert_eq!(rows.len(), 29);
+            let (first, second) = (&rows[27], &rows[28]);
+            assert_eq!(first["number"], 28);
+            assert_eq!(first["cylinder"], 2);
+            assert_eq!(first["source_states"], 4495311);
+            assert_eq!(first["fill_states"], 4896766);
+            assert_eq!(first["raw"], 5700);
+            assert_eq!(first["end_states"], second["start_states"]);
+            assert_eq!(second["number"], 29);
+            assert_eq!(second["cylinder"], 6);
+            assert_eq!(second["source_states"], 4962420);
+            assert_eq!(second["fill_states"], 5009243);
+            assert_eq!(second["raw"], 5700);
+            assert_eq!(second["end_states"], sector["start_states"]);
+            let kg: f64 = rows.iter().map(|r| r["air_kg"].as_f64().unwrap()).sum();
+            assert!((kg - r["air_kg"].as_f64().unwrap()).abs() < 1e-14);
+            assert_eq!(request(&mut s, &json!({"cmd":"charge"})), c);
         }
         previous = c["fill"].clone();
     }
@@ -768,7 +790,7 @@ fn compare_open_and_feedback_at_the_same_foreground_writes() {
         )
         .unwrap();
         assert_eq!(result.errors, 0);
-        for cmd in ["charge", "inputs"] {
+        for cmd in ["charge", "charge_sectors", "inputs"] {
             let q = json!({"cmd":cmd});
             assert_eq!(request(&mut fresh, &q), request(&mut s, &q));
         }

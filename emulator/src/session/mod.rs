@@ -750,6 +750,7 @@ impl Session {
                 Ok(self.charge_status())
             }
             Command::Charge => Ok(self.charge_status()),
+            Command::ChargeSectors => Ok(self.charge_sectors()),
             Command::Engine(s) => self.engine_cmd(s),
             Command::Read { addr, len } => self.read(addr, len).map_err(String::from),
             Command::Remap { order } => self.patches_lifted(|s| s.remap(order)).map_err(String::from),
@@ -1266,6 +1267,30 @@ impl Session {
         }
         self.key_cycle()?;
         Ok(map([("count", addrs.len().into()), ("time_s", self.now_s().into())]))
+    }
+
+    fn charge_sectors(&self) -> Value {
+        let plant = self.st().charge.as_deref().filter(|p| p.shaft_scenario().is_some());
+        let completed = plant.and_then(|p| p.shaft()).map_or(0, |r| r.completed);
+        let rows: Vec<Value> = plant.into_iter().flat_map(|p| p.completed_sectors()).map(|(s, source)| {
+            let f = s.fill;
+            map([
+                ("number", s.number.into()), ("cylinder", s.cylinder.into()),
+                ("start_states", s.start_states.into()), ("end_states", s.end_states.into()),
+                ("fill_states", f.states.into()), ("raw", f.raw.into()),
+                ("source", source.into()), ("air_kg", (f.grams * 0.001).into()),
+                ("source_states", f.source_states.map_or(Value::Null, Value::from)),
+                ("source_writer", f.source_writer.map_or(Value::Null, |a| a.to_string().into())),
+                ("start_rpm", s.start_rpm.into()), ("end_rpm", s.end_rpm.into()),
+                ("brake_j", s.brake_j.into()), ("load_j", s.load_j.into()),
+                ("misfire", s.misfire.into()),
+            ])
+        }).collect();
+        map([
+            ("configured", plant.is_some().into()), ("capacity", (crate::charge::SECTOR_HISTORY as u64).into()),
+            ("completed", completed.into()), ("omitted", (completed - rows.len() as u64).into()),
+            ("sectors", Value::List(rows)),
+        ])
     }
 
     fn charge_status(&self) -> Value {

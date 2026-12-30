@@ -460,6 +460,28 @@ even when a subsequent word looks unchanged. **UNKNOWN:** actual
 cylinder phase, event timing or work. The sector number, time and
 brake torque refer to the model, not a measured firing.
 
+### Completed sectors between stops
+
+**FACT (O9, simulation).** Read
+[`charge_sectors`](../../emulator/bench/README.md#charge_sectors)
+every eighth 10BA write in O3. Across the 24 trials, the 192
+overlapping pages contained 4631 rows representing 1509 distinct
+completions: 48 crank, 179 normal and 1282 alternate. The 1387
+distinct publications that supplied them included 122 used twice.
+Identical sector numbers within the same trial always matched.
+All 116 intervals with two completions retained both. Sum per-sector
+air directly. For work, include the unfinished angle times the
+current model torque before comparing to the shaft totals.
+
+For the write 29 example, both cylinders 2 and 6 finished before
+write 30. They used different publications and different calculation
+times even though their raw charges were both 5700. The regression
+checks both records, including continuity at the intervening boundary.
+
+**INFERENCE.** A bounded recent history is enough when the polling
+interval is chosen to prevent gaps. **UNKNOWN:** actual delivery to
+any cylinder. A simulated completion is not proof of combustion.
+
 ## An alternate estimate can span many foreground writes
 
 **FACT (O4).** In fresh O3 sessions, start logging before boot. Compare
