@@ -344,3 +344,36 @@ drive it once moving. An old speed can suppress a conditional point
 without stopping the separate integration of mechanical work. A fresh
 speed cannot remove a fill timeout. See the
 [policy and reply fields](../../../emulator/bench/README.md#optional-speed-age-limit).
+
+## Applied edges and the speed divisor
+
+**C5.** Repeat the SP1 speed breakpoints with C3 inputs at 1200 and
+3000, 100, 200 and 350 Nm, both fixed and feedback. Keep channel 1
+at 24576 and the default cell. For 12 calculations per case, query
+`inputs.hsi_activity` at 8:3FFD before proceeding to 8:4006. For the
+two latest applied rising transitions on HSI0 at states A and B,
+compare R3A:R38 with `floor(B/32) - floor(A/32)`. This uses the
+[8065 capture model](../../../emulator/src/bus65.rs), not the 8061
+timer. These runs start at reset and have no intervening power cycle.
+
+**FACT (C5, simulator).** All 144 divisors matched. Using the last
+two falling edges instead disagreed 27 times under fixed waves and
+54 under feedback. Dividing the elapsed state difference by 32 and
+then rounding down disagreed 69 times. The speed store followed the
+latest rising edge observed at the divisor by 8047 to 118535 states.
+The [regression](../../../emulator/bench/tests/charge_aol3.rs) compares
+both polarities and rounding orders at 1200 with 200 Nm. Do not
+interpret the speed writer's timestamp as the input transition.
+
+**FACT (C6, simulator).** Repeat Z1, querying the same activity at
+each speed stop. In the high-input case the last fill was at 8246056.
+One more falling transition on HSI0 occurred at 8418872, before the
+shaft cutoff of 8596056. At the three subsequent zero stores, the
+totals remained at 93 crank transitions and 10 sync transitions. The
+two speed-observer profiles had identical applied pin histories across
+all three input cases. The handoff flag remained true after expiry.
+
+**Limit.** This identifies an interval in these simulated runs, not
+a physical connector pin or an independently measured engine speed.
+The last four transitions suffice for the comparison at the named
+breakpoint, not for reconstructing unobserved edges across a long gap.

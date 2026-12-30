@@ -324,6 +324,41 @@ fn unchanged_v6_mass_without_a_valid_source_stops_feedback() {
 }
 
 #[test]
+fn input_history_counts_only_applied_transitions_and_survives_ring_wrap() {
+    let (mut s, _) = fixture(1000, 1200);
+    let initial = s.execute(Command::Inputs).unwrap();
+    assert!(initial.get("hsi_activity").unwrap().as_list().unwrap().is_empty());
+    s.execute(Command::SetHsiWave { pin: 3, hz: 6250.0 }).unwrap();
+    let scheduled = s.execute(Command::Inputs).unwrap();
+    assert_eq!(scheduled.get("hsi_activity"), initial.get("hsi_activity"));
+    // 6.25 MHz / (2 × 6250 Hz) = 500 states. Accumulate more than a ring.
+    seconds(&mut s, 0.004);
+    let count = s.cpu().unwrap().states / 500;
+    assert!(count > 32);
+    let inputs = s.execute(Command::Inputs).unwrap();
+    assert_eq!(s.execute(Command::Inputs).unwrap(), inputs);
+    let activity = inputs.get("hsi_activity").unwrap().as_list().unwrap();
+    assert_eq!(activity.len(), 1);
+    assert_eq!(activity[0].get("pin").unwrap().as_i64(), Some(3));
+    assert_eq!(activity[0].get("total").unwrap().as_i64(), Some(count as i64));
+    let edges = activity[0].get("recent").unwrap().as_list().unwrap();
+    assert_eq!(edges.len(), 4);
+    for (edge, n) in edges.iter().zip(count-3..=count) {
+        assert_eq!(edge.get("states").unwrap().as_i64(), Some((n * 500) as i64));
+        assert_eq!(edge.get("high").unwrap().as_bool(), Some(n % 2 == 0));
+    }
+    let ring = &s.cpu().unwrap().bus.periph.hsi_edges[3];
+    assert_eq!(ring.recent(0).count(), 0);
+    assert_eq!(ring.recent(usize::MAX).count(), ring.iter().count());
+    assert_eq!(ring.iter().count(), 32);
+    s.execute(Command::Snapshot { name: "pins".into() }).unwrap();
+    seconds(&mut s, 0.001);
+    assert_ne!(s.execute(Command::Inputs).unwrap().get("hsi_activity"), inputs.get("hsi_activity"));
+    s.execute(Command::Restore { name: "pins".into() }).unwrap();
+    assert_eq!(s.execute(Command::Inputs).unwrap(), inputs);
+}
+
+#[test]
 fn feedback_takes_seed_phase_and_restores_the_same_pending_edges() {
     let mut s = shaft(1000, true, 200);
     seed(&mut s, 2, 5);

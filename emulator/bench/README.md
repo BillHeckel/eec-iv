@@ -567,6 +567,7 @@ Reads the inputs back: what you set, and what the module sees now. It takes no f
 | `converter` | On 8065, `requested` (32 words, null if unset), `seen` (32 fault-adjusted words) and `owned` (engine channel mask). Null on 8061. |
 | `owned_ad`, `owned_hsi` | channels and pins the plant drives, including HSI reservations for charge feedback (bit n = n) |
 | `hsi_pins`, `hsi_set` | the HSI pin levels now, and the levels you set |
+| `hsi_activity` | one entry per pin with at least one applied transition: `pin`, total transition count `total` for this peripheral, and `recent`, the last four or fewer changes in chronological order, each with `states` and boolean `high` |
 | `pip_rpm`, `pips_per_rev` | the PIP wave you set, as RPM; `pip_rpm` is null when shaft angle has taken over HSI0 |
 | `waves` | Each fixed-rate generator reports `pin`, `hz`, `source` (input, plant or seed) and either `half_period_states` for equal widths or `high_states` and `low_states` for unequal widths. |
 | `wave_hz_set` | the 8 frequencies you set (0 = off) |
@@ -853,7 +854,12 @@ writers. A feedback run may expire before its last observation attempt.
 The runner distinguishes a missed watch from a new publication.
 
 A terminal shaft state cancels future edges but retains ownership and
-the handoff flag. Check `shaft.status` for motion. Wave changes on reserved
+the handoff flag. Check `shaft.status` for motion. Compare successive
+`inputs.hsi_activity` totals for delivered edges. Counts include the
+seed phase and persist when pulses stop. A delta above four exceeds the
+reported history. These are pin transitions, not scheduled future edges
+or proof of controller capture. See the [pin timing comparison](../../research/09-calibrations/CRAJ0/charge.md#applied-edges-and-the-speed-divisor).
+Wave changes on reserved
 pins, a second engine and a conventional plant are refused. Detach with
 `{"cmd":"charge_plant"}` to restore the saved input settings. Power loss,
 reset and watchdog reset disarm feedback; re-arm explicitly after restart.

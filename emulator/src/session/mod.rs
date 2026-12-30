@@ -1897,6 +1897,16 @@ impl Session {
         let st = self.st();
         let p = &st.cpu.bus.periph;
         let plant_pins = st.plant.driven_hsi() | st.feedback_pins();
+        // Observable pin activity, not requested wave rates, ownership,
+        // future scheduled levels or proof that the controller read them.
+        let activity: Vec<Value> = p.hsi_edges.iter().enumerate()
+            .filter(|(_, ring)| ring.total() != 0)
+            .map(|(pin, ring)| {
+                let recent = ring.recent(4).map(|e| map([
+                    ("states", e.state.into()), ("high", e.high.into()),
+                ])).collect();
+                map([("pin", (pin as u8).into()), ("total", ring.total().into()), ("recent", Value::List(recent))])
+            }).collect();
         let waves: Vec<Value> = (0..8u8)
             .filter(|&pin| p.hsi_square_wave(pin) != 0)
             .map(|pin| {
@@ -1934,6 +1944,7 @@ impl Session {
             ("ad_set", i.ad.to_vec().into()),
             ("owned_ad", st.plant.owned_ad().into()),
             ("hsi_pins", p.hsi_pins().into()),
+            ("hsi_activity", Value::List(activity)),
             ("hsi_set", i.hsi.into()),
             ("owned_hsi", plant_pins.into()),
             ("pip_rpm", if st.feedback_pins() & 1 != 0 && st.charge.as_ref().is_some_and(|p| p.feedback_active()) {

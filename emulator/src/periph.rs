@@ -146,7 +146,12 @@ impl HsoEdgeRing {
 
     /// Edges still held, oldest first.
     pub fn iter(&self) -> impl Iterator<Item = HsoEdge> + '_ {
-        let held = self.total.min(HSO_EDGE_RING as u64);
+        self.recent(HSO_EDGE_RING)
+    }
+
+    /// Up to the last `n` applied transitions, still in chronological order.
+    pub fn recent(&self, n: usize) -> impl Iterator<Item = HsoEdge> + '_ {
+        let held = self.total.min(n.min(HSO_EDGE_RING) as u64);
         (self.total - held..self.total).map(move |i| self.edges[(i % HSO_EDGE_RING as u64) as usize])
     }
 

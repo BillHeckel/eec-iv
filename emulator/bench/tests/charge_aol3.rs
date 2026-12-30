@@ -345,6 +345,70 @@ fn meter_step_changes_live_mass_before_the_next_shaft_latch() {
 }
 
 #[test]
+fn speed_divisor_matches_applied_rising_edges_even_under_changing_load_speed() {
+    for feedback in [false, true] {
+        let (mut s, _) = begin(feedback, 200, 1200);
+        ask(&mut s, json!({"cmd":"unwatch"}));
+        ask(&mut s, json!({"cmd":"break","addr":"8:0x3FF2"}));
+        ask(&mut s, json!({"cmd":"break","addr":"8:0x3FFD"}));
+        ask(
+            &mut s,
+            json!({"cmd":"watch","addr":"0x011C","len":2,"on":"write",
+                  "condition":"bank==8 && pc==0x4009"}),
+        );
+        let mut different_falling = 0;
+        let mut different_rounding = 0;
+        let mut previous = 0;
+        for _ in 0..12 {
+            let run = json!({"cmd":"run","instructions":400000});
+            assert_eq!(ask(&mut s, run.clone())["pc"], "8:0x3FF2");
+            let num = read(&mut s, "R34") + (read(&mut s, "R36") << 16);
+            assert_eq!(num, 13125000);
+            assert_eq!(ask(&mut s, run.clone())["pc"], "8:0x3FFD");
+            let divisor = read(&mut s, "R38") + (read(&mut s, "R3A") << 16);
+            let pins = ask(&mut s, json!({"cmd":"inputs"}));
+            let crank = pins["hsi_activity"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|pin| pin["pin"] == 0)
+                .unwrap();
+            assert!(crank["total"].as_u64().unwrap() > previous);
+            previous = crank["total"].as_u64().unwrap();
+            let times = |high: bool| {
+                let pair: Vec<_> = crank["recent"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|e| e["high"] == high)
+                    .map(|e| e["states"].as_u64().unwrap())
+                    .collect();
+                assert_eq!(pair.len(), 2);
+                (pair[0], pair[1])
+            };
+            let (a, b) = times(true);
+            let (c, d) = times(false);
+            assert_eq!(divisor, b / 32 - a / 32);
+            if !feedback {
+                assert_eq!(b - a, 87500);
+                assert_eq!(d - c, 87500);
+            }
+            different_falling += usize::from(divisor != d / 32 - c / 32);
+            different_rounding += usize::from(divisor != (b - a) / 32);
+            let written = ask(&mut s, run);
+            assert_eq!(written["stop"]["by"], "8:0x4006");
+            assert_eq!(written["pc"], "8:0x4009");
+            let speed = ask(&mut s, json!({"cmd":"charge"}));
+            assert_eq!(speed["speed_update"]["raw"], num / divisor);
+            assert_eq!(read(&mut s, "word[0x011C]"), num / divisor);
+            assert!(speed["speed_update"]["states"].as_u64().unwrap() > b);
+        }
+        assert_eq!(different_falling, if feedback { 11 } else { 5 });
+        assert_eq!(different_rounding, if feedback { 5 } else { 4 });
+    }
+}
+
+#[test]
 fn a_late_speed_clear_is_not_another_fill_or_a_mechanical_stall() {
     let (mut s, plan) = begin(true, 350, 1200);
     for n in 1..=45 {
@@ -364,6 +428,7 @@ fn a_late_speed_clear_is_not_another_fill_or_a_mechanical_stall() {
         json!({"cmd":"watch","on":"write","addr":"0x011C","len":2}),
     );
     let mut frozen = Value::Null;
+    let mut frozen_pins = Value::Null;
     let mut previous = last["fill"]["states"].as_u64().unwrap();
     for n in 0..4 {
         let stop = ask(&mut s, json!({"cmd":"run","instructions":1200000}));
@@ -376,6 +441,14 @@ fn a_late_speed_clear_is_not_another_fill_or_a_mechanical_stall() {
         assert_eq!(stop["pc"], pc);
         assert_eq!(read(&mut s, "word[0x011C]"), raw);
         let c = ask(&mut s, json!({"cmd":"charge"}));
+        let inputs = ask(&mut s, json!({"cmd":"inputs"}));
+        assert_eq!(inputs["owned_hsi"], 65);
+        assert_eq!(c["feedback_active"], true);
+        assert!(inputs["waves"].as_array().unwrap().is_empty());
+        let activity = &inputs["hsi_activity"];
+        assert_eq!(activity[0]["pin"], 0);
+        assert_eq!(activity[1]["pin"], 6);
+        assert_eq!(activity[1]["total"], 10);
         assert_eq!(c["publications"], 45);
         assert_eq!(c["rejected"], 0);
         let update = &c["speed_update"];
@@ -402,6 +475,7 @@ fn a_late_speed_clear_is_not_another_fill_or_a_mechanical_stall() {
         if n == 0 {
             assert_eq!(c["shaft"]["status"], "running");
             assert_eq!(c["fill"]["age_states"], 16519);
+            assert_eq!(activity[0]["total"], 92);
         } else {
             assert_eq!(c["shaft"]["status"], "stale");
             assert_eq!(
@@ -416,8 +490,17 @@ fn a_late_speed_clear_is_not_another_fill_or_a_mechanical_stall() {
             assert!(read(&mut s, "word[0x26]") >= 0x333);
             if n == 1 {
                 frozen = c["shaft"].clone();
+                frozen_pins = activity.clone();
+                assert_eq!(activity[0]["total"], 93);
+                let last_edge = &activity[0]["recent"][3];
+                assert_eq!(last_edge["states"], 8418872);
+                assert_eq!(last_edge["high"], false);
+                let t = last_edge["states"].as_u64().unwrap();
+                assert!(last["fill"]["states"].as_u64().unwrap() < t);
+                assert!(t < frozen["stale_after_states"].as_u64().unwrap());
             }
             assert_eq!(c["shaft"], frozen);
+            assert_eq!(*activity, frozen_pins);
         }
     }
 }
