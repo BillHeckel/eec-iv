@@ -13,7 +13,7 @@ mod cell;
 mod feedback;
 mod shaft;
 pub use cell::{ChargeCycle, CycleStatus};
-pub use shaft::{ShaftReading, ShaftStatus};
+pub use shaft::{ChargeSector, ShaftReading, ShaftStatus};
 
 pub const MAX_PROFILE_BYTES: usize = 16384;
 

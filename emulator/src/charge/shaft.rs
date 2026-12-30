@@ -65,9 +65,30 @@ pub struct ShaftReading {
     pub latched_raw: u16,
 }
 
+/// The charge actually in use. This is not the latest ECU publication
+/// or the last completed cylinder. Terminal projections retain this record.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChargeSector<'a> {
+    /// First whole model state at or after the angular boundary.
+    pub start_states: u64,
+    pub cylinder: u32,
+    pub fill: Fill,
+    pub source: &'a str,
+    pub start_rpm: f64,
+    pub brake_nm: f64,
+    pub misfire: bool,
+}
+
+/// Use the timing generator's rounding for angular events. Never round
+/// a sector duration separately or feed the rounded time into the motion.
+pub(super) fn state_at(origin: u64, clock: u64, elapsed_s: f64) -> u64 {
+    origin.saturating_add((elapsed_s * clock as f64).ceil() as u64)
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Rotor {
     reading: ShaftReading,
+    latched: Option<Fill>,
     // All partial-sector results are recomputed from this anchor. A stop,
     // query or split run does not round time or re-sample the cylinder.
     start_s: f64,
@@ -99,6 +120,7 @@ impl Rotor {
                 completed: 0, burned: 0, air_kg: 0.0, last_cylinder: None,
                 latched_states: f.states, latched_raw: f.raw,
             },
+            latched: None,
             start_s: 0.0, omega, prior_j: 0.0, torque: 0.0, misfire: true, mass_kg: 0.0,
         };
         if omega >= d.limit {
@@ -111,9 +133,11 @@ impl Rotor {
 
     fn latch(&mut self, cell: &Cell, f: Fill) {
         let CycleStatus::Point(c) = cell.evaluate(f, self.omega * 30.0 / PI) else {
+            self.latched = None;
             self.reading.status = ShaftStatus::Invalid;
             return;
         };
+        self.latched = Some(f);
         self.reading.latched_states = f.states;
         self.reading.latched_raw = f.raw;
         self.torque = c.brake_nm;
@@ -183,6 +207,22 @@ impl ChargePlant {
 
     pub fn shaft(&self) -> Option<ShaftReading> {
         self.rotor.as_ref().map(|r| r.reading)
+    }
+
+    /// Preserve the source and timing as they were when the sector began.
+    /// New estimates, including equal words, must not redate this cylinder.
+    pub fn sector(&self) -> Option<ChargeSector<'_>> {
+        let rotor = self.rotor.as_ref()?;
+        let fill = rotor.latched?;
+        let drive = self.engine.as_ref()?.drive.as_ref()?;
+        let r = &rotor.reading;
+        Some(ChargeSector {
+            start_states: state_at(r.origin_states, self.profile.clock, rotor.start_s),
+            cylinder: drive.order[(r.completed % drive.order.len() as u64) as usize],
+            fill, source: &self.profile.sources[fill.source].name,
+            start_rpm: rotor.omega * 30.0 / PI,
+            brake_nm: rotor.torque, misfire: rotor.misfire,
+        })
     }
 
     pub(super) fn shaft_signal(&mut self) {

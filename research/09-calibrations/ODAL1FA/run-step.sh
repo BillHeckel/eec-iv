@@ -15,6 +15,8 @@ case "$mode" in feedback|fixed) ;; *) usage ;; esac
 case "$rpm" in 1200|3000) ;; *) usage ;; esac
 case "$target" in 16384|24576|32768) ;; *) usage ;; esac
 case "$load" in 200|400) ;; *) usage ;; esac
+view=${EEC_STEP_VIEW-fills}
+case "$view" in fills|sectors) ;; *) printf 'Expected EEC_STEP_VIEW=fills or sectors\n' >&2; exit 2 ;; esac
 : "${ODAL1FA_ROM:?Set ODAL1FA_ROM to the local original compact R6 image}"
 dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 emu="$dir/../../../emulator"
@@ -52,4 +54,4 @@ jq -c "${args[@]}" --arg path "$ODAL1FA_ROM" --rawfile profile "$dir/charge.toml
     {cmd:"debug_log",last:1000}
     ' "$dir/experiment.json" |
 "$bench" --no-ledgers |
-jq -ers "${args[@]}" -f "$dir/check-step.jq"
+jq -ers "${args[@]}" --arg view "$view" -f "$dir/check-step.jq"

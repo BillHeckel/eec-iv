@@ -1290,6 +1290,14 @@ impl Session {
                 ("burned", r.burned.into()), ("air_kg", r.air_kg.into()),
                 ("last_cylinder", r.last_cylinder.map_or(Value::Null, Value::from)),
                 ("latched_states", r.latched_states.into()), ("latched_raw", r.latched_raw.into()),
+                ("sector", p.sector().map_or(Value::Null, |s| map([
+                    ("start_states", s.start_states.into()), ("cylinder", s.cylinder.into()),
+                    ("source", s.source.into()),
+                    ("source_states", s.fill.source_states.map_or(Value::Null, Value::from)),
+                    ("source_writer", s.fill.source_writer.map_or(Value::Null, |a| a.to_string().into())),
+                    ("start_rpm", s.start_rpm.into()), ("brake_nm", s.brake_nm.into()),
+                    ("misfire", s.misfire.into()),
+                ]))),
             ])
         });
         let engine = p.engine_info().map_or(Value::Null, |(id, src)| {

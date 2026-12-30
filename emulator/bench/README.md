@@ -824,6 +824,22 @@ motion. A stall, the projection boundary, signal loss, stale data or
 invalid math ends the experiment without automatic re-seeding. A reset
 clears the trajectory. Snapshots include the partial sector.
 
+Use `shaft.sector` to identify the projection's current cylinder, not
+`last_cylinder` (the most recent completion). It is absent or null until
+a sector is evaluated. The following three times can be different:
+
+- `shaft.sector.source_states` is the observed calculation that produced
+  this cylinder's estimate. Like `source_writer`, it is null when unknown.
+  `sector.source` is the selected arm, even if two arms had equal words.
+- `shaft.latched_states` is the completed publication selected for it.
+  Do not find a publication by searching for `latched_raw`.
+- `shaft.sector.start_states` is the angular crossing rounded up to the
+  first whole model state, or the initial seed time. It is not an ECU
+  write. The motion uses unrounded time. `start_rpm`, `brake_nm` and
+  `misfire` are the model's inputs or results for this sector, not live
+  readings of controller commands. When the projection stops, this
+  record freezes with it. A later point does not update the record.
+
 For a stale shaft, `shaft.stale_after_states` is the inclusive machine
 state through which travel was integrated. It is the last pre-gap fill's
 timestamp plus the cell age limit. Later fills may support new conditional

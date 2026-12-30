@@ -403,6 +403,34 @@ used in a sector. Compare the selector and latch, not just the meter.
 **UNKNOWN:** calibrated physical input levels, actual air mass,
 actuator response and whether any of these transients occurs in a car.
 
+## Which calculation supplied the current cylinder
+
+**FACT (O7, simulation).** With the O3 local inputs, repeat
+[run-step.sh](ODAL1FA/run-step.sh) with `EEC_STEP_VIEW=sectors`
+to output the sector alongside the publication. Both views check
+the same 64 events. The diagnostic identifies a latch by publication
+time and then compares its source, calculation time and writer. It
+also reconstructs the sector start from partial angle divided by
+mean angular speed, and checks partial work against kinetic energy.
+
+Across 1476 rotating observations, 1452 used an earlier publication.
+Of those, 1104 had equal selected and latched raw words, but 42 of
+these came from different calculation times. The arm itself differed
+in 40 of the 1452 cases. After each initial seed, the intervals to
+the next observations included 59 with no completed sector, 1277
+with one and 116 with two. A log of the last cylinder after each
+publication alone cannot recover the missed completions.
+
+Example: fixed 1200, step to 16384, 200 N m, write 29. The sector
+for cylinder 2 started at model state 4929512. Its alternate estimate
+was calculated at 4495311 and published at 4896766. The new 10BA
+at 5009243 came from a calculation at 4962420. Both words were 5700.
+
+**INFERENCE.** Preserve the estimate used for each mechanical sector
+even when a subsequent word looks unchanged. **UNKNOWN:** actual
+cylinder phase, event timing or work. The sector number, time and
+brake torque refer to the model, not a measured firing.
+
 ## An alternate estimate can span many foreground writes
 
 **FACT (O4).** In fresh O3 sessions, start logging before boot. Compare

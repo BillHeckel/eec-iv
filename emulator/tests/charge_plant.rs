@@ -692,6 +692,75 @@ fn source_site(profile: &str, fields: &str) -> String {
 }
 
 #[test]
+fn sector_preserves_the_selected_arm_until_a_mechanical_crossing() {
+    use std::f64::consts::PI;
+    // Same mass, two arms. The generated program clears the selector by
+    // loading an even speed for subsequent publications.
+    let (s, base) = with_tail(1000, 2000, 8, 2401, &[0xa1, 0x60, 9, 0x36, 0x27, 0xf7]);
+    let profile = source_site(&base, r#"flag="0x0036",bit=0,writer="8:0x2000",next_pc="8:0x2004"},
+        {name="fallback",word="0x0030""#);
+    let mut s = model((s, profile), V8.loaded_cell());
+    assert!(plant(&s).sector().is_none());
+    run(&mut s, 1);
+    let stamp = s.cpu().unwrap().states;
+    run(&mut s, 2);
+    let first = plant(&s).fill().unwrap();
+    let initial = s.execute(Command::Charge).unwrap();
+    let sec = initial.get("shaft").unwrap().get("sector").unwrap();
+    assert_eq!(sec.get("source").unwrap().as_str(), Some("direct"));
+    assert_eq!(sec.get("source_states").unwrap().as_i64(), Some(stamp as i64));
+    assert_eq!(sec.get("source_writer").unwrap().as_str(), Some("8:0x2000"));
+    assert_eq!(sec.get("start_states").unwrap().as_i64(), Some(first.states as i64));
+    let torque = sec.get("brake_nm").unwrap().as_f64().unwrap();
+    let w = first.rpm * PI / 30.0;
+    let end = (w*w + PI*(torque - 200.0)).sqrt();
+    let crossing = first.states + (6_250_000.0*PI/(w+end)).ceil() as u64;
+    run(&mut s, 3);
+    let p = plant(&s);
+    assert_eq!(p.source(), Some("fallback"));
+    assert_eq!(p.fill().unwrap().raw, first.raw);
+    assert_eq!(p.fill().unwrap().source_states, None);
+    let active = p.sector().unwrap();
+    assert_eq!(active.fill, first);
+    assert_eq!((active.source, active.cylinder), ("direct", 1));
+    s.execute(Command::Snapshot { name: "split".into() }).unwrap();
+    seconds(&mut s, 0.015);
+    let p = plant(&s);
+    assert_eq!(p.shaft().unwrap().completed, 1);
+    let next = p.sector().unwrap();
+    assert_eq!((next.source, next.cylinder), ("fallback", 3));
+    assert_eq!(next.fill.source_states, None);
+    assert_eq!(next.start_states, crossing);
+    assert!(next.fill.states <= next.start_states);
+    assert!((next.start_rpm - end * 30.0 / PI).abs() < 1e-10);
+    let later = s.execute(Command::Charge).unwrap();
+    s.execute(Command::Restore { name: "split".into() }).unwrap();
+    assert_eq!(plant(&s).sector().unwrap().fill, first);
+    seconds(&mut s, 0.015);
+    assert_eq!(s.execute(Command::Charge).unwrap(), later);
+    s.execute(Command::Reset).unwrap();
+    assert!(plant(&s).sector().is_none());
+}
+
+#[test]
+fn sector_is_absent_before_evaluation_and_frozen_after_expiry() {
+    use eec_emu::charge::ShaftStatus;
+    let mut limit = configured(1000, 1200, 14000, true, V8.loaded_cell());
+    run(&mut limit, 3);
+    assert_eq!(plant(&limit).shaft().unwrap().status, ShaftStatus::Limit);
+    assert!(plant(&limit).sector().is_none());
+    let mut s = shaft(0, false, 200);
+    run(&mut s, 3);
+    assert!(plant(&s).sector().unwrap().misfire);
+    seconds(&mut s, 0.055);
+    assert_eq!(plant(&s).shaft().unwrap().status, ShaftStatus::Stale);
+    let frozen = s.execute(Command::Charge).unwrap();
+    assert!(plant(&s).sector().unwrap().misfire);
+    seconds(&mut s, 0.02);
+    assert_eq!(s.execute(Command::Charge).unwrap().get("shaft"), frozen.get("shaft"));
+}
+
+#[test]
 fn a_store_immediately_followed_by_interrupt_entry_still_completed() {
     // Generated program: establish an on-chip stack, enable interrupts,
     // branch back to the fill writer. Vector 1 points to a local loop.

@@ -1,4 +1,4 @@
-//! Local-image regressions for S6, FB6 and O1 through O6. No ROM in
+//! Local-image regressions for S6, FB6 and O1 through O7. No ROM in
 //! the test or executable. The recipe contains only bench requests.
 use eec_bench::{handle_line, parse_command, replay};
 use eec_emu::session::{BankLayout, Command, Session};
@@ -462,6 +462,43 @@ fn converter_step_reaches_the_filter_but_selection_and_latching_are_separate() {
             assert_eq!(tenth["shaft"]["latched_states"], ninth["fill"]["states"]);
             assert_eq!(tenth["shaft"]["latched_raw"], raw);
         }
+    }
+}
+
+#[test]
+#[ignore = "set ODAL1FA_ROM to the local, original compact R6 image"]
+fn identical_air_words_can_describe_distinct_calculations_and_sectors() {
+    let (mut s, plan) = begin(false, 1200);
+    request(&mut s, &plan["observe"][1]);
+    let mut previous = Value::Null;
+    for n in 1..=30 {
+        let hit = request(&mut s, &plan["sample"][0]);
+        assert_eq!(hit["stop"]["by"], "0:0x50E1");
+        if n == 8 {
+            let q = request(&mut s, &json!({"cmd":"set_ext","channel":1,"counts":16384}));
+            assert_eq!(q["applied"], true);
+        }
+        let c = request(&mut s, &json!({"cmd":"charge"}));
+        let r = &c["shaft"];
+        let sector = &r["sector"];
+        if n == 29 {
+            assert_eq!(c["fill"]["raw"], 5700);
+            assert_eq!(r["latched_raw"], 5700);
+            assert_eq!(c["fill"]["source_states"], 4962420);
+            assert_eq!(r["latched_states"], 4896766);
+            assert_eq!(sector["source"], "alternate");
+            assert_eq!(sector["source_writer"], "8:0x397E");
+            assert_eq!(sector["source_states"], 4495311);
+            assert_eq!(sector["source_states"], previous["source_states"]);
+            assert_eq!(r["latched_states"], previous["states"]);
+            let t = sector["start_states"].as_u64().unwrap();
+            assert!(t > 4896766 && t < 5009243);
+        }
+        if n == 30 {
+            assert_eq!(sector["source_states"], previous["source_states"]);
+            assert_eq!(r["latched_states"], previous["states"]);
+        }
+        previous = c["fill"].clone();
     }
 }
 

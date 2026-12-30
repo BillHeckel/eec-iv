@@ -99,7 +99,7 @@ impl ChargePlant {
         }
         let Some(f) = self.last else { return };
         let expiry = f.states.saturating_add(cell.max_age);
-        let at = |s: f64| r.origin_states.saturating_add((s * self.profile.clock as f64).ceil() as u64);
+        let at = |s: f64| super::shaft::state_at(r.origin_states, self.profile.clock, s);
         let start = r.completed as f64;
         for edge in edges {
             while edge.at <= start + 1.0 {
