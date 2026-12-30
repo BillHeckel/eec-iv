@@ -394,7 +394,7 @@ With bit 4 of 88 clear, the actual alternate calculation was:
    runs. Source age ranged from 3273 to 638497 states. In 178 cases
    it exceeded 450000, including 50 whose speed publication age did
    not. The 180 normal cases used 0752 from 0:50AB, 94 states old.
-   No source time is asserted here for the crank arm.
+   The crank arm was not instrumented in O4; see O5 below.
 
 **FACT (O4 interrupt control).** At fixed P3, step to 32768, then
 break at 8:397E after write 20. The store takes 13 states; in this
@@ -411,6 +411,36 @@ does not change mass, invalidate a publication or impose an extra
 timeout. **UNKNOWN:** physical roles of the gate inputs and scales
 of the factors, other paths including 88.4 set, saturation behavior
 outside this sample and whether the estimate is appropriate in a car.
+
+## A crank calculation does not republish an old fill
+
+**FACT (O5).** From reset, watch both bytes of 075C, including
+the period before the P2 to P4 generators start. The first relevant
+store at 8:33B5 completed at 8:33BA at state 209724. It preceded
+the first selected fill. It is not a continuously refreshed input.
+
+At 8:339F the signed byte at 00D3 supplies the lookup input and R36
+points to 1:2E2A. Compare R3C and word 0854 at 8:33A2 with the full
+product at 8:33A7. The quotient after division by 30592 was 37314.
+The high word of that quotient times the reference at 1:2DEA was
+4353. That is the calculated candidate, not the reference. The same
+arithmetic held for the initial store and the next three stores in
+each of nine O1 loss experiments. Only one resulting value occurred.
+
+The two paths using 1620 have **different comparisons**. At 0:33AF
+the speed-clear path admits counts at least 819. At 8:3376 only a
+count greater than 819 clears 074B bit 5 via 8:3388. When that bit
+is clear, 8:3392 falls through into crank preparation. It is set
+again after the store. Among 309 gate visits, the fixed P3 release
+at the existing low level gave a visit exactly at 819: speed cleared
+but the crank calculation waited until the next observed count, 863.
+Repeated 075C updates did not post a new 10BA, redate a prior source
+or restart the expired model.
+
+**INFERENCE.** This is consistent with preparing an estimate for a
+subsequent crank interval, not evidence that a real engine started
+or stopped. **UNKNOWN:** physical units of 1620, 0854 and the lookup
+input, other curve regions and observed behavior under actual cranking.
 
 ## Check the timing source against applied pin transitions
 

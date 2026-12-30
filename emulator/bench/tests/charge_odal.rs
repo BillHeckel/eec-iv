@@ -1,4 +1,4 @@
-//! Local-image regressions for S6, FB6 and O1 through O4. No ROM in
+//! Local-image regressions for S6, FB6 and O1 through O5. No ROM in
 //! the test or executable. The recipe contains only bench requests.
 use eec_bench::{handle_line, parse_command, replay};
 use eec_emu::session::{BankLayout, Command, Session};
@@ -49,6 +49,8 @@ fn begin(feedback: bool, rpm: u64) -> (Session, Value) {
     for q in attachments() {
         request(&mut s, &q);
     }
+    // The first candidate is prepared during boot, before any pulse request.
+    request(&mut s, &json!({"cmd":"track_writes","on":true}));
     // Preserve the original recipe in the P3 control.
     for q in plan["stimulus"].as_array_mut().unwrap() {
         if rpm != 1200 {
@@ -180,6 +182,8 @@ fn slow_feedback_expires_before_the_controller_clears_speed() {
     assert_eq!(start["feedback_active"], true);
     assert_eq!(start["shaft"]["status"], "running");
     assert_eq!(start["fill"]["raw"], 4353);
+    assert_eq!(start["fill"]["source_writer"], "8:0x33B5");
+    assert_eq!(start["fill"]["source_states"], 209724);
     assert_eq!(start["fill"]["speed_raw"], 959);
     assert_eq!(start["fill"]["speed_writer"], "0:0x344F");
     request(
@@ -210,6 +214,9 @@ fn slow_feedback_expires_before_the_controller_clears_speed() {
         for key in [
             "raw",
             "states",
+            "source_writer",
+            "source_states",
+            "source_age_states",
             "speed_raw",
             "speed_writer",
             "speed_states",
@@ -218,6 +225,7 @@ fn slow_feedback_expires_before_the_controller_clears_speed() {
             assert_eq!(c["fill"][key], start["fill"][key]);
         }
         let t = start["fill"]["states"].as_u64().unwrap();
+        assert_eq!(c["fill"]["source_age_now_states"], now - 209724);
         assert_eq!(c["shaft"]["stale_after_states"], t + 450_000);
         assert_eq!(c["shaft"]["status"], "stale");
         assert_eq!(c["engine"]["status"], "stale");
@@ -230,6 +238,71 @@ fn slow_feedback_expires_before_the_controller_clears_speed() {
             &projection,
             frozen.get_or_insert_with(|| projection.clone())
         );
+    }
+}
+
+#[test]
+#[ignore = "set ODAL1FA_ROM to the local, original compact R6 image"]
+fn preparing_crank_again_after_input_loss_does_not_refresh_a_publication() {
+    let (mut s, plan) = begin(true, 240);
+    let check_candidate = |s: &mut Session| {
+        let w = request(s, &json!({"cmd":"last_writer","addr":"0x075C","len":2}));
+        let bytes = w["writes"].as_array().unwrap();
+        assert_eq!(bytes.len(), 2);
+        assert!(bytes.iter().all(|b| b["pc"] == "8:0x33B5"));
+        assert_eq!(word(s, "word[0x075C]"), 4353);
+    };
+    check_candidate(&mut s);
+    request(&mut s, &plan["observe"][1]);
+    for _ in 0..2 {
+        let event = request(&mut s, &plan["sample"][0]);
+        assert_eq!(event["stop"]["by"], "0:0x50E1");
+    }
+    let charge = json!({"cmd":"charge"});
+    let old = request(&mut s, &charge);
+    assert_eq!(old["fill"]["source"], "crank");
+    assert_eq!(old["fill"]["source_states"], 209724);
+    assert_eq!(old["shaft"]["status"], "running");
+    request(
+        &mut s,
+        &json!({"cmd":"watch","addr":"0x075C","len":2,"on":"write",
+                            "condition":"bank==8 && pc==0x33BA"}),
+    );
+    let mut frozen = None;
+    let mut previous = old["fill"]["source_age_states"].as_u64().unwrap();
+    for _ in 0..3 {
+        let event = request(&mut s, &json!({"cmd":"run","instructions":3_200_000}));
+        assert_eq!(event["stop"]["by"], "8:0x33B5");
+        assert_eq!(event["pc"], "8:0x33BA");
+        check_candidate(&mut s);
+        assert!(word(&mut s, "word[0x1620]") > 819);
+        let c = request(&mut s, &charge);
+        assert_eq!(c["publications"], 2);
+        assert_eq!(c["rejected"], 0);
+        assert_eq!(c["speed_update"]["raw"], 0);
+        assert_eq!(c["speed_update"]["writer"], "0:0x33CF");
+        assert_eq!(c["shaft"]["status"], "stale");
+        assert_eq!(
+            &c["shaft"],
+            frozen.get_or_insert_with(|| c["shaft"].clone())
+        );
+        let f = &c["fill"];
+        for k in [
+            "states",
+            "source",
+            "raw",
+            "source_writer",
+            "source_states",
+            "source_age_states",
+            "speed_raw",
+            "speed_states",
+        ] {
+            assert_eq!(f[k], old["fill"][k], "{k}");
+        }
+        let age = f["source_age_now_states"].as_u64().unwrap();
+        assert!(age > previous);
+        assert_eq!(age, word(&mut s, "states") - 209724);
+        previous = age;
     }
 }
 
@@ -415,14 +488,20 @@ fn compare_open_and_feedback_at_the_same_foreground_writes() {
             assert_eq!(f["source"], source);
             assert_eq!(read(&mut s, expr), raw as f64);
             if source == "crank" {
-                for key in [
-                    "source_writer",
-                    "source_states",
-                    "source_age_states",
-                    "source_age_now_states",
-                ] {
-                    assert!(f.get(key).unwrap().is_null());
-                }
+                let writers = request(
+                    &mut s,
+                    &json!({"cmd":"last_writer","addr":"0x075C","len":2}),
+                );
+                let writes = writers["writes"].as_array().unwrap();
+                assert_eq!(writes.len(), 2);
+                assert!(writes.iter().all(|w| w["pc"] == "8:0x33B5"));
+                assert_eq!(f["source_writer"], "8:0x33B5");
+                assert_eq!(f["source_states"], 209724);
+                assert_eq!(
+                    f["source_age_states"],
+                    f["states"].as_u64().unwrap() - 209724
+                );
+                assert_eq!(f["source_age_now_states"], f["source_age_states"]);
             } else {
                 let (site, addr) = if source == "normal" {
                     ("0:0x50AB", "0x0752")
