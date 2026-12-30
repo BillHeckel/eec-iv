@@ -30,6 +30,7 @@ $all[$idx[$seed-1]].fill as $first |
          and $c.feedback_active and $c.max_age_states==350000 and $f.age_states>$c.max_age_states
          and ($f|del(.age_states))==($last.fill|del(.age_states)) and
          $s.status=="stale" and $s==$all[$idx[$end]].shaft and
+         $s.stale_after_states==($last.fill.states+$c.max_age_states) and
          $e.status=="stale" and $e.point==null and $s.rpm>0
          and $c.speed_update.raw==$r[10].value and
          ($r[11].writes|length)==2 and all($r[11].writes[];.pc==$c.speed_update.writer)

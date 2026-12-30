@@ -46,6 +46,9 @@ pub enum ShaftStatus {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShaftReading {
     pub status: ShaftStatus,
+    /// Inclusive last model state integrated before a freshness timeout.
+    /// A later fill can support a point without repairing that gap.
+    pub stale_after_states: Option<u64>,
     pub origin_states: u64,
     pub rpm: f64,
     pub angle_deg: f64,
@@ -90,7 +93,8 @@ impl Rotor {
         let omega = f.rpm * PI / 30.0;
         let mut r = Self {
             reading: ShaftReading {
-                status: ShaftStatus::Running, origin_states: f.states, rpm: f.rpm, angle_deg: 0.0,
+                status: ShaftStatus::Running, stale_after_states: None,
+                origin_states: f.states, rpm: f.rpm, angle_deg: 0.0,
                 kinetic_j: 0.5 * d.inertia * omega * omega, brake_j: 0.0, load_j: 0.0,
                 completed: 0, burned: 0, air_kg: 0.0, last_cylinder: None,
                 latched_states: f.states, latched_raw: f.raw,
@@ -167,6 +171,7 @@ impl Rotor {
         }
         if now > expiry && self.reading.status == Running {
             self.reading.status = Stale;
+            self.reading.stale_after_states = Some(expiry);
         }
     }
 }

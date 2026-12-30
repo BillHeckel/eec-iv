@@ -277,3 +277,37 @@ did not start the shaft. Of the subsequent points, 56 used a speed
 observation older than 350000 states, up to 410188. This is not the age
 of the fill. Check the two timestamps separately; do not infer a new
 speed measurement from a newly published charge.
+
+## When the input outlives the shaft
+
+**C3, diagnostic experiment.** Repeat C1 from reset with no converter
+step (24576 throughout), the same 200 Nm cell and either motor-driven
+waves or feedback. Use nominal settings 200, 240, 280, 300, 350, 400,
+480, 600, 800 and 1200 rpm. Each crank period is 105000000 divided by
+the setting, in model states. Use seven such periods high and one low
+on HSI6. Attempt 12 fill watches per case, at most 400000 instructions
+each. Count only a stop by 0:4031 with a new publication number.
+
+**FACT (C3, simulator).** All ten fixed trains produced 12 stops apiece.
+Feedback produced 58 further stops, not 120. In the 240 case the fixed
+intervals were 437339 to 437539 states. The shaft expired after stop 2
+although the motor-driven input kept the controller publishing. With
+feedback, no third stop occurred within the ten remaining attempts.
+The last projected speed was positive in both cases.
+
+At 300 with fixed timing, the interval into stop 3 was 349945 states.
+The next interval was 350009. The cell's 350000-state limit left the
+shaft stale at stop 4, but the new fill was age zero and supported a
+conditional point. The last integrated state was 3436525, nine states
+before the new publication. Later samples retained that same cutoff.
+At 350 with fixed timing, the shaft instead reached zero speed by
+stop 9. The last gap was 300399 states and there was no age cutoff.
+The load is applied only to the projected shaft, not to the
+independent motor-driven wave generator.
+
+**Limit.** These cases distinguish a model timeout from a predicted
+mechanical stall. Neither is proof of a controller stall decision or
+actual starting behavior. Do not extend the freshness policy based on
+the nominal period alone: publication jitter straddled it at 300.
+The [regression](../../../emulator/bench/tests/charge_aol3.rs) checks
+both outcomes without changing the limit or feeding back a stale point.

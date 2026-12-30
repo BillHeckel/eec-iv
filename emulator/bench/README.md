@@ -774,6 +774,14 @@ motion. A stall, the projection boundary, signal loss, stale data or
 invalid math ends the experiment without automatic re-seeding. A reset
 clears the trajectory. Snapshots include the partial sector.
 
+For a stale shaft, `shaft.stale_after_states` is the inclusive machine
+state through which travel was integrated. It is the last pre-gap fill's
+timestamp plus the cell age limit. Later fills may support new conditional
+points but do not change this cutoff. A zero-speed mechanical stall or
+projection limit is not an age timeout and has a null cutoff. Do not use
+the query time, current fill time or last cylinder latch to date expiry.
+See the [cadence comparison](../../research/09-calibrations/CRAJ0/charge.md#when-the-input-outlives-the-shaft).
+
 For a second geometry, the [stock V6 example](../../research/09-calibrations/BWAK3N2-observations.md#conditional-v6-cycle-and-loaded-shaft)
 compares two brake loads at identical foreground stores. Its separate
 rate of 8,000,000 states/s, three pulses per revolution, six 120 degree sectors

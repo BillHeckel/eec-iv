@@ -523,6 +523,7 @@ fn stale_stall_and_limit_freeze_instead_of_reseeding() {
     assert_eq!(plant(&s).publications(), 1);
     let stale = plant(&s).shaft().unwrap();
     assert_eq!(stale.status, ShaftStatus::Stale);
+    assert_eq!(stale.stale_after_states, Some(stale.origin_states + 312500));
     assert_eq!(stale.completed, 4);
     seconds(&mut s, 0.02);
     assert_eq!(plant(&s).shaft().unwrap(), stale);
@@ -543,6 +544,7 @@ fn stale_stall_and_limit_freeze_instead_of_reseeding() {
     seconds(&mut s, 0.04);
     let stop = plant(&s).shaft().unwrap();
     assert_eq!(stop.status, ShaftStatus::Stalled);
+    assert_eq!(stop.stale_after_states, None);
     assert_eq!((stop.rpm, stop.burned, stop.air_kg), (0.0, 0, 0.0));
     assert_eq!(stop.completed, 0);
     assert!((stop.angle_deg - angle.to_degrees()).abs() < 1e-9);
@@ -553,6 +555,7 @@ fn stale_stall_and_limit_freeze_instead_of_reseeding() {
     seconds(&mut s, 0.01);
     let limit = plant(&s).shaft().unwrap();
     assert_eq!(limit.status, ShaftStatus::Limit);
+    assert_eq!(limit.stale_after_states, None);
     assert!((limit.rpm - 1201.0).abs() < 1e-10);
     assert_eq!(limit.completed, 0);
 }
@@ -639,6 +642,10 @@ fn fresh_fill_after_a_gap_does_not_restart_the_shaft() {
     assert!(second > first + 6);
     let stopped = plant(&s).shaft().unwrap();
     assert_eq!(stopped.status, eec_emu::charge::ShaftStatus::Stale);
+    assert_eq!(stopped.stale_after_states, Some(first + 6));
+    assert!(stopped.stale_after_states.unwrap() < second);
+    let reply = s.execute(Command::Charge).unwrap();
+    assert_eq!(reply.get("shaft").unwrap().get("stale_after_states").unwrap().as_i64(), Some((first + 6) as i64));
     assert!(matches!(plant(&s).cycle_at(second), eec_emu::charge::CycleStatus::Point(_)));
     run(&mut s, 10);
     assert_eq!(plant(&s).shaft(), Some(stopped));

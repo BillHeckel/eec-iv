@@ -1284,6 +1284,7 @@ impl Session {
             };
             map([
                 ("scenario", src.into()), ("status", state.into()), ("origin_states", r.origin_states.into()),
+                ("stale_after_states", r.stale_after_states.map_or(Value::Null, Value::from)),
                 ("rpm", r.rpm.into()), ("angle_deg", r.angle_deg.into()), ("kinetic_j", r.kinetic_j.into()),
                 ("brake_j", r.brake_j.into()), ("load_j", r.load_j.into()), ("completed", r.completed.into()),
                 ("burned", r.burned.into()), ("air_kg", r.air_kg.into()),

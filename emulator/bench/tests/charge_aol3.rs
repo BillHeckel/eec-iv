@@ -175,7 +175,7 @@ fn live_sample_is_neither_meter_nor_background_copy() {
     }
 }
 
-fn begin(feedback: bool, load_nm: u32) -> (Session, Value) {
+fn begin(feedback: bool, load_nm: u32, rpm: u64) -> (Session, Value) {
     let mut plan: Value =
         serde_json::from_str(&std::fs::read_to_string(data().join("experiment.json")).unwrap())
             .unwrap();
@@ -202,7 +202,15 @@ fn begin(feedback: bool, load_nm: u32) -> (Session, Value) {
         &mut s,
         json!({"cmd":"charge_engine","engine":engine,"cell":cell}),
     );
-    for q in plan["stimulus"].as_array().unwrap() {
+    let period = 7_000_000 * 60 / (4 * rpm);
+    assert_eq!(period * 4 * rpm, 7_000_000 * 60);
+    for q in plan["stimulus"].as_array_mut().unwrap() {
+        if q["cmd"] == "set_pip_rpm" {
+            q["rpm"] = json!(rpm);
+        } else if q["cmd"] == "set_hsi_pulse" {
+            q["high_states"] = json!(period * 7);
+            q["low_states"] = json!(period);
+        }
         ask(&mut s, q.clone());
     }
     if feedback {
@@ -213,7 +221,7 @@ fn begin(feedback: bool, load_nm: u32) -> (Session, Value) {
 }
 
 fn reference_plant(feedback: bool) -> Vec<Value> {
-    let (mut s, plan) = begin(feedback, 200);
+    let (mut s, plan) = begin(feedback, 200, 1200);
     let mut points = Vec::new();
     assert_eq!(plan["after"], 8);
     assert_eq!(plan["samples"], 64);
@@ -325,7 +333,7 @@ fn meter_step_changes_live_mass_before_the_next_shaft_latch() {
 
 #[test]
 fn a_late_speed_clear_is_not_another_fill_or_a_mechanical_stall() {
-    let (mut s, plan) = begin(true, 350);
+    let (mut s, plan) = begin(true, 350, 1200);
     for n in 1..=45 {
         let run = ask(&mut s, plan["sample"][0].clone());
         assert_eq!(run["stop"]["by"], "0:0x4031");
@@ -379,6 +387,10 @@ fn a_late_speed_clear_is_not_another_fill_or_a_mechanical_stall() {
             assert_eq!(c["fill"]["age_states"], 16519);
         } else {
             assert_eq!(c["shaft"]["status"], "stale");
+            assert_eq!(
+                c["shaft"]["stale_after_states"],
+                last["fill"]["states"].as_u64().unwrap() + 350000
+            );
             assert_eq!(c["engine"]["status"], "stale");
             assert!(c["engine"]["point"].is_null());
             assert_eq!(c["shaft"]["completed"], 43);
@@ -389,6 +401,44 @@ fn a_late_speed_clear_is_not_another_fill_or_a_mechanical_stall() {
                 frozen = c["shaft"].clone();
             }
             assert_eq!(c["shaft"], frozen);
+        }
+    }
+}
+
+#[test]
+fn a_motor_driven_input_can_outlive_the_projected_shaft() {
+    for (rpm, terminal, status) in [(300, 4, "stale"), (350, 9, "stalled")] {
+        let (mut s, _) = begin(false, 200, rpm);
+        let mut last = 0;
+        let mut frozen = Value::Null;
+        for n in 1..=terminal + 2 {
+            let c = sample(&mut s, n);
+            let at = c["fill"]["states"].as_u64().unwrap();
+            let shaft = &c["shaft"];
+            if n >= 2 {
+                assert_eq!(c["engine"]["status"], "conditional");
+                assert_eq!(c["fill"]["age_states"], 0);
+                assert_eq!(c["fill"]["speed_writer"], "8:0x4006");
+            }
+            if n == terminal {
+                assert_eq!(shaft["status"], status);
+                if status == "stale" {
+                    assert_eq!(at - last, 350009);
+                    assert_eq!(shaft["stale_after_states"], at - 9);
+                    assert!(shaft["rpm"].as_f64().unwrap() > 0.0);
+                } else {
+                    assert!(at - last < 350000);
+                    assert_eq!(shaft["rpm"], 0.0);
+                    assert!(shaft["stale_after_states"].is_null());
+                }
+                frozen = shaft.clone();
+            } else if n > terminal {
+                assert_eq!(*shaft, frozen);
+            } else if n >= 2 {
+                assert_eq!(shaft["status"], "running");
+                assert!(shaft["stale_after_states"].is_null());
+            }
+            last = at;
         }
     }
 }
