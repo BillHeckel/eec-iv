@@ -278,6 +278,79 @@ fn timing_feedback_changes_period_speed_not_the_crank_source() {
 
 #[test]
 #[ignore = "set BWAK3N2_ROM to the unmodified compact stock R2 image"]
+fn default_device_read_precedes_the_closed_selector_gate() {
+    let mut s = dyno(150, 1600);
+    ask(&mut s, json!({"cmd":"charge_feedback","crank":0,"sync":6}));
+    assert_eq!(
+        ask(&mut s, json!({"cmd":"inputs"}))["input_ports"],
+        json!([])
+    );
+
+    // GP2: the outgoing word is not what the controller reads back.
+    watch(&mut s, "0x0C92", "bank==0 && pc==0x4A40", "0:0x4A3B");
+    assert_eq!(read(&mut s, "R48"), 0x0C00 as f64);
+    let sent = read(&mut s, "R4E");
+    assert!(sent > 0.0);
+    assert_eq!(read(&mut s, "word[0x119A]"), sent);
+    ask(
+        &mut s,
+        json!({"cmd":"watch","addr":"0x0C92","len":2,"on":"read"}),
+    );
+    let rx = ask(&mut s, json!({"cmd":"run","instructions":100}));
+    assert_eq!(rx["stop"]["by"], "0:0x4A6B");
+    assert_eq!(rx["stop"]["write"], false);
+    assert_eq!(read(&mut s, "R50"), 0.0);
+    ask(&mut s, json!({"cmd":"unwatch"}));
+    watch(&mut s, "0x119E", "bank==0 && pc==0x4A74", "0:0x4A70");
+    assert_eq!(read(&mut s, "word[0x119E]"), 0.0);
+
+    // Confirm both branch destinations before interpreting the next fill.
+    for site in ["4BBF", "4BFF", "39CA", "39F5", "5446", "5482"] {
+        ask(&mut s, json!({"cmd":"break","addr":format!("0:0x{site}")}));
+    }
+    for (site, budget) in [
+        ("4BBF", 150),
+        ("4BFF", 5),
+        ("39CA", 100),
+        ("39F5", 3),
+        ("5446", 100),
+        ("5482", 2),
+    ] {
+        let r = ask(&mut s, json!({"cmd":"run","instructions":budget}));
+        assert_eq!(r["stop"]["addr"], format!("0:0x{site}"));
+        match site {
+            "4BFF" => assert_eq!(read(&mut s, "byte[0x11AA]"), 2.0),
+            "39CA" => {
+                assert_eq!(read(&mut s, "R74 + 0x2A"), 0x11AA as f64);
+                assert_eq!(read(&mut s, "byte[0x4A]"), 2.0);
+            }
+            "39F5" => assert_eq!(r["instructions"], 2),
+            "5446" => {
+                assert_eq!(read(&mut s, "byte[0xCA] & 128"), 128.0);
+                assert_eq!(read(&mut s, "byte[0xD8] & 64"), 0.0);
+            }
+            "5482" => assert_eq!(r["instructions"], 1),
+            _ => {}
+        }
+    }
+    ask(&mut s, json!({"cmd":"unbreak"}));
+    let q = foreground(&mut s, 5703);
+    assert_eq!(q["publications"], 4);
+    assert_eq!(q["shaft"]["status"], "waiting");
+    // Timing handoff later does not itself establish the other selector.
+    let q = foreground(&mut s, 5703);
+    assert_eq!(q["publications"], 5);
+    assert_eq!(q["feedback_active"], true);
+    for addr in ["0:0x39CF", "0:0x5449", "0:0x5465", "0:0x4FC0"] {
+        assert_eq!(
+            ask(&mut s, json!({"cmd":"operands","addr":addr}))["executions"],
+            0
+        );
+    }
+}
+
+#[test]
+#[ignore = "set BWAK3N2_ROM to the unmodified compact stock R2 image"]
 fn feedback_expiry_is_not_a_fifteenth_publication_or_speed_refresh() {
     let mut s = dyno(350, 800);
     ask(&mut s, json!({"cmd":"charge_feedback","crank":0,"sync":6}));

@@ -306,3 +306,53 @@ the alternate charge arms, real ignition, or a transition to sustained
 running. The short freshness limit is a simulation guard, not a decoded
 ECU timeout. Do not relax it or substitute the shaft for the ECU speed
 to turn an expired run into a passing start.
+
+## Why the crank selector persisted
+
+**FACT (GP2, compact stock, default device windows).** A write watch
+on 00CA with bit 7 set stopped at 8:21CB after 7628 instructions from
+reset. The byte changed from 00 to 84 hex. This indirect store was
+absent from the static list of references. Continue to the first
+8:6A74, then start FB2 at 1600, channel 1 = 24576 and 150 N m.
+
+| Observation | Result |
+|---|---|
+| 0:4A3B then 0:4A6B | A nonzero word from 119A went to device address 0C92. The word read back was zero. |
+| 0:4A70 then 0:4BFB | The read result went to 119E. Through 0:4BBF the resulting status at 11AA was 2. |
+| 0:39CA to 0:39F5 | The status check skipped the D8 bit 6 set at 0:39CF. |
+| 0:5446 to 0:5482 | With D8 bit 6 clear, this branch skipped further tests and the CA bit 7 clear at 0:5465. |
+| 0:4FBD to 0:4FE7 | CA bit 7 was still set. Publication 4 used 1214, raw 5703. |
+
+The [8065 bus](../../emulator/src/bus65.rs) distinguishes device output
+from input. A plant can inspect a command in the output shadow, but that
+does not make it a device response. No input port or capture supplied
+a response here. A [synthetic word test](../../emulator/tests/eec_v_ios.rs)
+checks this distinction. The [stock regression](../../emulator/bench/tests/charge_bwak.rs)
+checks the actual read, branch destinations and foreground stores on
+both sides of the first rotating fill.
+
+**FACT (GS2).** Start each S2 and FB2 case afresh at the same boot stop.
+Run 1200000 instructions per case, watching for CA bit 7 clearing or
+D8 bit 6 setting. Neither watch fired. Counts are instruction executions,
+not the number of distinct values or individually inspected bus replies.
+
+| Site | Fixed waves, 18 runs | Timing feedback, 18 runs |
+|---|---:|---:|
+| Device read 0:4A6B | 4170 | 4647 |
+| Status check 0:39CA | 2154 | 2395 |
+| D8 test 0:5446 | 2154 | 2395 |
+| D8 set 0:39CF, next test 0:5449, CA clear 0:5465, alternate arm 0:4FC0 | 0 each | 0 each |
+| Foreground publications 0:4FE7 | 2140 | 2377 |
+
+All 36 endpoints had 119E zero, 11AA equal to 2 and last fill 5703.
+At 800 and 350 N m each fixed-wave shaft ended stalled while the ECU
+continued publishing. Its feedback counterpart expired at publication
+14 instead. The other 30 projections were still rotating at the bound.
+
+**INFERENCE.** The observed branch chain explains why timing alone did
+not change the air source in this setup. **UNKNOWN.** The physical
+device, its response and the later selector predicates are not validated.
+Do not infer that a different reply alone would produce running charge.
+The V6 profile still rejects unverified arms. A generated V6 test checks
+that losing the source guard cancels future timing edges even when the
+mass stays equal and speed remains positive.

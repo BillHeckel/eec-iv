@@ -73,7 +73,10 @@ const V6_SHAFT: &str = include_str!("../../research/09-calibrations/BWAK3N2/shaf
 
 fn six_cylinder(raw: u16, reference: u16, tail: &[u8]) -> Session {
     // Retain this generated program's own clock, mass and speed scales.
-    let (mut s, text) = with_tail(raw, reference, 6, 3200, tail);
+    v6_model(with_tail(raw, reference, 6, 3200, tail))
+}
+
+fn v6_model((mut s, text): (Session, String)) -> Session {
     let profile = text.replace("litres = 1.6", "litres = 3.5")
         .replace("valves_per_cylinder = 2", "valves_per_cylinder = 4");
     s.execute(Command::ChargePlant { profile: Some(profile) }).unwrap();
@@ -212,6 +215,35 @@ fn v6_feedback_uses_six_sectors_and_one_low_sync_sector() {
         assert!(crank[i].state - edge.state <= 6);
     }
     assert!(crank[11].state - crank[9].state < crank[3].state - crank[1].state);
+}
+
+#[test]
+fn unchanged_v6_mass_without_a_valid_source_stops_feedback() {
+    use eec_emu::charge::ShaftStatus;
+    // Only in this generated fixture, use bit 7 of the speed word as a
+    // guard. The program changes speed from 3200 to 3199 counts, both
+    // positive, and repeats its store of the same 1200-count mass.
+    let (s, text) = with_tail(1200, 1500, 6, 3200, &[0xa1, 0x7f, 0x0c, 0x36, 0x27, 0xf7]);
+    let profile = text.replace("word = \"0x0030\"", "word = \"0x0030\", flag = \"0x0036\", bit = 7");
+    let mut s = v6_model((s, profile));
+    s.execute(Command::SetHsiWave { pin: 0, hz: 80.0 }).unwrap();
+    s.execute(Command::SetHsiPulse { pin: 6, high_states: 390625, low_states: 78125 }).unwrap();
+    s.execute(Command::ChargeFeedback { crank: 0, sync: 6 }).unwrap();
+    run(&mut s, 3);
+    assert_eq!(plant(&s).fill().unwrap().raw, 1200);
+    assert!(s.cpu().unwrap().bus.periph.hsi_scheduled() > 0);
+    run(&mut s, 3);
+    let p = plant(&s);
+    assert_eq!((p.publications(), p.rejected()), (2, 1));
+    assert_eq!((p.fill(), p.source()), (None, None));
+    assert_eq!(p.shaft().unwrap().status, ShaftStatus::LostSignal);
+    assert_eq!(p.feedback_pins(), 65);
+    let pins = &s.cpu().unwrap().bus.periph;
+    assert_eq!((pins.hsi_scheduled(), pins.hsi_square_wave(0), pins.hsi_square_wave(6)), (0, 0, 0));
+    let edges = pins.hsi_edges;
+    seconds(&mut s, 0.020);
+    assert_eq!(s.cpu().unwrap().bus.periph.hsi_edges, edges);
+    assert_eq!(plant(&s).shaft().unwrap().completed, 0);
 }
 
 #[test]
