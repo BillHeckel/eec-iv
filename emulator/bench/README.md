@@ -633,6 +633,10 @@ clears its history; a new image detaches it. Use `{"cmd":"charge"}` to read
 without advancing time. A null fill means no accepted current publication.
 The last accepted sample is timestamped in machine states, not extrapolated.
 
+The [AOL3 example](../../research/09-calibrations/CRAJ0/charge.md#aol3-cylinder-air-profile)
+uses the full R1 export and its own 7,000,000 states/s clock. The profile
+observes the foreground charge, not the delayed background copy.
+
 For a local [ODAL1FA profile](../../research/09-calibrations/ODAL1FA/charge.toml),
 from `emulator/` with `ROM` set to the matching compact image:
 

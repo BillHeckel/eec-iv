@@ -94,5 +94,64 @@ Do not promote a decoded candidate to an observed path.
 cylinder charge and a normalized load ratio. That interpretation is based
 on the foreground filter, selection, background copy and independent
 divides. They establish the ratio in units of 1/32768, not grams per raw
-count. Independent mass scaling and validation under measured operating
-conditions remain open.
+count. The meter experiment below supplies an independent estimate;
+validation under measured operating conditions remains open.
+
+## AOL3 cylinder-air profile
+
+Use the [R1 profile](charge.toml) with the full image, 7,000,000 model
+states/s and no calibration edits. It binds to the calibration as well as
+the strategy. LAQ2 shares a code key, not this calibration. The host
+checks the live selection after 0:4031 returns to 0:4034. A store by
+the initializer, a meter integration or a copy into 019E is not an event
+for this profile.
+
+**FACT (SP1).** Begin at 200000 instructions as for F2. Set external
+converter channel 1 to 24576 and repeat with four pulses per revolution,
+the 7:1 sync pattern and nominal settings 240, 800, 1200, 2100 and
+3000 rpm. At 8:3FF2 take R36:R34 before normalization. At 8:3FFD
+take R3A:R38 before normalizing the period. All eight consecutive
+updates per case gave `floor(13125000 / period)` at 011C after
+8:4006, next PC 8:4009. The observed periods spanned 1093 to 13672
+ticks. At 1200 the first result was 4798 for 2735 ticks. Do not
+attach the time of that speed observation to a later fill.
+
+**FACT (MA1).** Start fresh at the 1200 setting for external channel
+1 counts 0, 16384, 24576 and 32768. Verify R4A at 0:3DAD. For six
+consecutive stops per input take previous and current meter words
+R4C and R50 and ticks R48 at 0:3E6A. The 24 stores at 0:3E83 to
+02A0 matched `min(65535, floor(floor((previous + current)/2) * ticks/512))`.
+No live overflow was observed. Then check R34 at 0:7DB2, the product
+R36:R34 and denominator R38 at 0:7DBD and the word at 1132 after
+0:7DC5. All four results matched `floor(R34_at_7DB2 * 45360 / 9817)`.
+The 24576 case gave meter word 585 and diagnostic result 2703.
+
+**INFERENCE.** Under the [01 10 diagnostic convention](https://obd2pid.com/pids/01-10)
+and the [model timer](../8065-image-checks.md#timer-consumers-and-nominal-rates),
+the approximate mass scale is 9817 × 218750 / 512 = 4194274.90
+counts/lb, within 0.001% of 2^22. This uses the strategy's rounded
+453.60 g/lb conversion. The profile uses Q22 lb for air and four
+speed counts per rpm (13125000 = 218750 × 60 × 4 / 4). This is
+independent of the other profiles and does not measure actual air.
+Load is separately `min(65535, floor(raw * 32768 / 6514))`.
+
+**FACT (FP1).** For each MA1 input at 240, 1200 and 3000, watch 24
+successive writes by 0:4031. Read the flags and all three candidate
+words independently. The 288 observations selected 02AA 160 times,
+02A8 83 times and 029E 45 times. The saved word differed from the
+selected word 120 times, the meter integral 288 times. At 1200 and
+24576 the ninth update selected 2206. The eleventh selected 4612
+while 019E held 2162 and 02A0 held 3124. The resulting ratio was
+23200. A new sample need not change the value.
+
+The [regression](../../../emulator/bench/tests/charge_aol3.rs) checks the
+first 16 such results both with the neighboring group and with the same
+bytes in a session without a ledger. From `emulator/` run
+`cargo test --locked -p eec-bench --test charge_aol3`.
+
+**INFERENCE, not identification.** The 4.6 L four-valve reference
+uses the [Cobra engine family](https://www.mustangspecs.com/1998-ford-mustang-cobra/).
+An [owner report](https://eectuning.org/forums/viewtopic.php?t=6439)
+associates AOL3 with a 1998 Cobra. This is not proof of the installed
+engine, cylinder heads, wiring, sensor calibration or physical timing.
+The cylinder count itself is checked at 1:39FA.
