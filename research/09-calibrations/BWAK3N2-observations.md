@@ -250,3 +250,59 @@ crank estimate nor a positive speed proves that a cylinder actually
 fired. Mixture, timing, thermal state, phasing, combined inertia and
 brake loads are experimental assumptions. No measured torque, self-start,
 stable idle or actuator correlation follows from this comparison.
+
+## Simulated timing feedback
+
+**FACT (FB2, stock R2 only).** Repeat S2 with the same engine, shaft,
+load, input settings and boot stop. Insert this request after the two
+seed generators and before the first foreground write:
+
+```jsonl
+{"cmd":"charge_feedback","crank":0,"sync":6}
+```
+
+HSI0 and HSI6 are simulated input choices, not a wiring claim. Both are
+reserved (mask 65). At the first rotating fill, the two fixed generators
+give way to shaft-timed edges. The controller still calculates its own
+speed. In the 1600 example with channel 1 at 24576, handoff took place at
+write 5. At write 16 the two loads no longer gave the same controller
+result:
+
+| Test brake (N m) | Fixed 013E | Feedback 013E | ECU rpm inferred | Shaft rpm projected |
+|---:|---:|---:|---:|---:|
+| 150 | 6400 | 7005 | 1751.25 | 1783.50 |
+| 350 | 6400 | 6191 | 1547.75 | 1527.45 |
+
+Match by load, input and **publication number**, not elapsed time. Of
+282 fresh writes, 108 had a different speed word from S2. None changed
+the selected raw fill. All 282 used 1214 with CA bit 7 set and stored
+5703 at 0:4FE7. The subsequent 0:5101 result was 33222. There were 96
+waiting and 186 rotating samples. Repeating each of the 18 runs with
+one instruction budget after arming instead of observation stops gave
+identical final charge and input reports.
+
+**FACT (FB2 expiry).** At the 800 setting and 350 N m, all three inputs
+gave only 14 fresh writes. The next two checks per run were stale, not
+six more publications. With no new fill within 400000 states (50 ms
+on this model clock), the projection froze after 12 completed sectors.
+It did not prove a mechanical stall. The feedback flag remained set and
+the pins stayed reserved. The stock regression checks that no seed
+waves resumed. Use shaft status, not the handoff flag, to infer motion.
+
+**FACT (FS2).** Repeat the six load and speed combinations at channel 1
+= 24576 with the SP2 stops. All 47 observed period calculations at
+0:3B2C matched `floor(20000000 / period)`. In the 800, 350 N m case,
+the next 013E store came from **0:3AAD**, returning to 0:3AAF. It cleared
+013E, not another period calculation. At that stop three views differed:
+
+| View | Counts | Meaning |
+|---|---:|---|
+| 013E | 0 | Current RAM after the clear |
+| `speed_update.raw` | 1679 | Last observed 0:3B2C result |
+| `fill.speed_raw` | 1899 | Speed at the last foreground fill, now stale |
+
+**UNKNOWN.** Feedback exercised the controller's period response, not
+the alternate charge arms, real ignition, or a transition to sustained
+running. The short freshness limit is a simulation guard, not a decoded
+ECU timeout. Do not relax it or substitute the shaft for the ECU speed
+to turn an expired run into a passing start.

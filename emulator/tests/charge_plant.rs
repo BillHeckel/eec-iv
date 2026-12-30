@@ -177,6 +177,44 @@ fn seed(s: &mut Session, crank: u8, sync: u8) {
 }
 
 #[test]
+fn v6_feedback_uses_six_sectors_and_one_low_sync_sector() {
+    let mut s = six_cylinder(1200, 1500, &[0x27, 0xfb]);
+    // At 1600 rpm the generated program's clock gives 78125 states
+    // per 120 degrees. An eight-sector sync wave must not arm this shaft.
+    seed(&mut s, 0, 6);
+    assert!(s.execute(Command::ChargeFeedback { crank: 0, sync: 6 }).is_err());
+    assert_eq!(plant(&s).feedback_pins(), 0);
+    s.execute(Command::SetHsiPulse { pin: 6, high_states: 390625, low_states: 78125 }).unwrap();
+    s.execute(Command::ChargeFeedback { crank: 0, sync: 6 }).unwrap();
+    assert_eq!(plant(&s).feedback_pins(), 65);
+    assert!(!plant(&s).feedback_active());
+    run(&mut s, 3);
+    assert!(plant(&s).feedback_active());
+    let t0 = plant(&s).shaft().unwrap().origin_states;
+    seconds(&mut s, 0.080);
+    let r = plant(&s).shaft().unwrap();
+    assert_eq!(r.completed, 6);
+    assert_eq!(r.last_cylinder, Some(6));
+    // The generated program reports constant speed. Its regenerated
+    // edges accelerate, without writing the shaft rpm into the program.
+    assert_eq!(plant(&s).fill().unwrap().rpm, 1600.0);
+    assert!(r.rpm > 1600.0);
+    let p = &s.cpu().unwrap().bus.periph;
+    let crank: Vec<_> = p.hsi_edges[0].iter().filter(|e| e.state > t0).collect();
+    let sync: Vec<_> = p.hsi_edges[6].iter().filter(|e| e.state > t0).collect();
+    assert!(crank.len() >= 12 && crank.len() < 14);
+    assert_eq!(sync.len(), 2);
+    assert!(!sync[0].high && sync[1].high);
+    // The square seed rounds its half-period up. Sync is just ahead
+    // of half-sector crossings ten and twelve, not fourteen and sixteen.
+    for (edge, i) in sync.iter().zip([9, 11]) {
+        assert!(crank[i - 1].state < edge.state && edge.state <= crank[i].state);
+        assert!(crank[i].state - edge.state <= 6);
+    }
+    assert!(crank[11].state - crank[9].state < crank[3].state - crank[1].state);
+}
+
+#[test]
 fn feedback_takes_seed_phase_and_restores_the_same_pending_edges() {
     let mut s = shaft(1000, true, 200);
     seed(&mut s, 2, 5);

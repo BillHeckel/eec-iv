@@ -82,12 +82,52 @@ fn stock() -> Session {
 }
 
 fn stimulus(s: &mut Session) {
+    waves(s, 1600);
+}
+
+fn waves(s: &mut Session, rpm: u32) {
+    let sector = 160_000_000 / rpm;
     ask(s, json!({"cmd":"set_ext","channel":1,"counts":24576}));
-    ask(s, json!({"cmd":"set_pip_rpm","rpm":1600,"pips_per_rev":3}));
+    ask(s, json!({"cmd":"set_pip_rpm","rpm":rpm,"pips_per_rev":3}));
     ask(
         s,
-        json!({"cmd":"set_hsi_pulse","pin":6,"high_states":500000,"low_states":100000}),
+        json!({"cmd":"set_hsi_pulse","pin":6,"high_states":5*sector,"low_states":sector}),
     );
+}
+
+fn dyno(load: u32, rpm: u32) -> Session {
+    let mut s = stock();
+    let drive = SHAFT.replace("load_nm = 150", &format!("load_nm = {load}"));
+    ask(
+        &mut s,
+        json!({"cmd":"charge_engine","engine":ENGINE,"cell":format!("{CELL}\n{drive}")}),
+    );
+    ask(&mut s, json!({"cmd":"break","addr":"8:0x6A74"}));
+    let start = ask(&mut s, json!({"cmd":"run","instructions":2200000}));
+    assert_eq!(start["stop"]["addr"], "8:0x6A74");
+    ask(&mut s, json!({"cmd":"unbreak"}));
+    waves(&mut s, rpm);
+    s
+}
+
+fn replay_endpoint(s: &mut Session) {
+    let log = ask(s, json!({"cmd":"log"}));
+    assert_eq!(log["truncated"], false);
+    let mut fresh = Session::new();
+    let result = replay(
+        &mut fresh,
+        log.to_string().as_bytes(),
+        std::io::sink(),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(result.errors, 0);
+    for cmd in ["charge", "inputs"] {
+        assert_eq!(
+            ask(&mut fresh, json!({"cmd":cmd})),
+            ask(s, json!({"cmd":cmd}))
+        );
+    }
 }
 
 #[test]
@@ -129,17 +169,7 @@ fn conditional_shaft_load_is_not_a_controller_input() {
     let mut first = Vec::new();
     let mut endpoints = Vec::new();
     for load in [150, 350] {
-        let mut s = stock();
-        let drive = SHAFT.replace("load_nm = 150", &format!("load_nm = {load}"));
-        ask(
-            &mut s,
-            json!({"cmd":"charge_engine","engine":ENGINE,"cell":format!("{CELL}\n{drive}")}),
-        );
-        ask(&mut s, json!({"cmd":"break","addr":"8:0x6A74"}));
-        let start = ask(&mut s, json!({"cmd":"run","instructions":2200000}));
-        assert_eq!(start["stop"]["addr"], "8:0x6A74");
-        ask(&mut s, json!({"cmd":"unbreak"}));
-        stimulus(&mut s);
+        let mut s = dyno(load, 1600);
         for n in 1..=16 {
             let c = foreground(&mut s, 5703);
             assert_eq!(c["publications"], n);
@@ -179,23 +209,97 @@ fn conditional_shaft_load_is_not_a_controller_input() {
                 endpoints.push(number("rpm"));
             }
         }
-        let log = ask(&mut s, json!({"cmd":"log"}));
-        assert_eq!(log["truncated"], false);
-        let mut fresh = Session::new();
-        let result = replay(
-            &mut fresh,
-            log.to_string().as_bytes(),
-            std::io::sink(),
-            Path::new("."),
-        )
-        .unwrap();
-        assert_eq!(result.errors, 0);
+        replay_endpoint(&mut s);
+    }
+    assert!(endpoints[0] > 1600.0 && endpoints[1] < 1600.0);
+}
+
+#[test]
+#[ignore = "set BWAK3N2_ROM to the unmodified compact stock R2 image"]
+fn timing_feedback_changes_period_speed_not_the_crank_source() {
+    for (load, speed, sectors) in [(150, 7005, 11), (350, 6191, 10)] {
+        let mut s = dyno(load, 1600);
+        let arm = json!({"cmd":"charge_feedback","crank":0,"sync":6});
+        assert_eq!(ask(&mut s, arm.clone())["feedback_active"], false);
+        ask(
+            &mut s,
+            json!({"cmd":"watch","addr":"0x0156","on":"write","len":2,
+                            "condition":"bank==0 && pc==0x4FEA"}),
+        );
+        let mut executed = 0;
+        for n in 1..=16 {
+            let r = ask(&mut s, json!({"cmd":"run","instructions":400000}));
+            assert_eq!(r["stop"]["by"], "0:0x4FE7");
+            executed += r["instructions"].as_u64().unwrap();
+            let q = ask(&mut s, json!({"cmd":"charge"}));
+            let f = &q["fill"];
+            let pins = ask(&mut s, json!({"cmd":"inputs"}));
+            assert_eq!(q["publications"], n);
+            assert_eq!(q["rejected"], 0);
+            assert_eq!(f["age_states"], 0);
+            assert_eq!(f["source"], "crank");
+            assert_eq!(f["raw"], 5703);
+            assert_eq!(f["load_q15"], 33222);
+            assert_eq!(q["feedback_active"], n >= 5);
+            assert_eq!(pins["owned_hsi"], 65);
+            if n < 5 {
+                assert_eq!(pins["waves"].as_array().unwrap().len(), 2);
+                assert_eq!(q["shaft"]["status"], "waiting");
+                continue;
+            }
+            assert_eq!(pins["waves"], json!([]));
+            assert_eq!(q["shaft"]["status"], "running");
+            assert_eq!(f["speed_states"], q["speed_update"]["states"]);
+            assert_eq!(f["speed_raw"], q["speed_update"]["raw"]);
+            assert_eq!(f["rpm"], q["engine"]["point"]["rpm"]);
+            if n == 5 {
+                assert_eq!(f["speed_raw"], 6400);
+                assert_eq!(q["shaft"]["completed"], 0);
+            }
+            if n == 16 {
+                assert_eq!(f["speed_raw"], speed);
+                assert_eq!(q["shaft"]["completed"], sectors);
+                assert_ne!(q["shaft"]["rpm"], f["rpm"]);
+            }
+        }
+        replay_endpoint(&mut s);
+        let mut plain = dyno(load, 1600);
+        ask(&mut plain, arm);
+        let r = ask(&mut plain, json!({"cmd":"run","instructions":executed}));
+        assert_eq!(r["instructions"], executed);
         for cmd in ["charge", "inputs"] {
             assert_eq!(
-                ask(&mut fresh, json!({"cmd":cmd})),
+                ask(&mut plain, json!({"cmd":cmd})),
                 ask(&mut s, json!({"cmd":cmd}))
             );
         }
     }
-    assert!(endpoints[0] > 1600.0 && endpoints[1] < 1600.0);
+}
+
+#[test]
+#[ignore = "set BWAK3N2_ROM to the unmodified compact stock R2 image"]
+fn feedback_expiry_is_not_a_fifteenth_publication_or_speed_refresh() {
+    let mut s = dyno(350, 800);
+    ask(&mut s, json!({"cmd":"charge_feedback","crank":0,"sync":6}));
+    watch(&mut s, "0x013E", "bank==0 && pc==0x3AAF", "0:0x3AAD");
+    let c = ask(&mut s, json!({"cmd":"charge"}));
+    assert_eq!(read(&mut s, "word[0x013E]"), 0.0);
+    assert_eq!(c["speed_update"]["raw"], 1679);
+    assert_eq!(c["fill"]["speed_raw"], 1899);
+    assert_eq!(c["publications"], 14);
+    assert_eq!(c["rejected"], 0);
+    assert!(c["fill"]["age_states"].as_u64().unwrap() > 400000);
+    assert_eq!(c["engine"]["status"], "stale");
+    assert_eq!(c["shaft"]["status"], "stale");
+    assert_eq!(c["shaft"]["completed"], 12);
+    assert_eq!(c["feedback_active"], true);
+    let pins = ask(&mut s, json!({"cmd":"inputs"}));
+    assert_eq!(pins["owned_hsi"], 65);
+    assert_eq!(pins["waves"], json!([]));
+    ask(&mut s, json!({"cmd":"run","instructions":50000}));
+    let later = ask(&mut s, json!({"cmd":"charge"}));
+    assert_eq!(later["shaft"], c["shaft"]);
+    assert_eq!(later["publications"], 14);
+    assert_eq!(later["speed_update"]["states"], c["speed_update"]["states"]);
+    replay_endpoint(&mut s);
 }
