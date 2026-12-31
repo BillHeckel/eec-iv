@@ -19,6 +19,7 @@ Use a working copy of the matching SAD commands and comments. Append the matchin
 - **X1, `switch-ratio.dir`:** [The catalyst switch-count algorithm](switch-ratio.md) and its different flag layouts.
 - **X2, `x2-pip.dir`:** The strategy's PIP loss, speed clear and recovery sites in the timing notes.
 - **X3, `x3-air.dir`:** [Secondary-air dispatch](air-dispatch.md), including the status-only branch and a reproducible arrival-counter check.
+- **X4, `x4-pressure.dir`:** [CRAJ0](CRAJ0/pressure.md), [ODAL1FA](ODAL1FA/pressure.md) and [BWAK3N2](BWAK3N2/pressure.md) pressure acquisition, filter eligibility, reported flow and feedback.
 
 Run SAD 4.0.14.3 with the stock stem, check the message file for rejected commands, and compare the ordered addresses, displayed bytes, fill ranges, instruction classes and direct control operands with the unannotated working pair. Pseudocode and labels can change; the bytes and branch destinations must not. Indexed references do not always render an accepted RAM symbol in the pseudocode. A ROM-bank prefix can also be the executable start rather than the following opcode.
 
@@ -35,3 +36,15 @@ The following SHA-256 values identify the exact SAD command files before any of 
 | BWAK3N2 compact | `68f4b69e7851ce2d7ad6222c97bbeb0b0e91cc772333386da7a8bb33ffe8b450` | 65,375 | 221,184 |
 
 The full CRAJ0 input includes four 8192-byte regions below the banked ROM window. The displayed-byte test does not claim to decode those regions. For the compact inputs the file order is 0, 1, 9, 8 with bank 1 short. See [bank and export checks](../8065-image-checks.md) before assuming a file offset.
+
+## Interpreting an AD7 change
+
+**FACT, X4:** At the tested settings, a raw AD7 change reached all three images. The selected words, update events and consumers were different. None of the three observations demonstrated regulation of a physical valve.
+
+| Image | Raw to filtered | Pressure | Flow decision | Consequence observed |
+|---|---|---|---|---|
+| CRAJ0 | 0152 to 0142 | 146A | 8:631E | After the startup hold, input reversals moved pressure in both directions. Reported mass at 1474 remained zero. |
+| ODAL1FA | 019C to 0192 | F104 | 9:4ABC | Filter updates occurred at a different rate from scan completion. F10E remained zero. |
+| BWAK3N2 | 0386 to 125C | 1258 | 9:40BC | The normal startup could hold the previous filter while 0386 changed. With delayed timing the filter moved, but 1254 stayed zero. |
+
+The closed-time comparison selected the no-flow arm in each test. These are addresses, not values from a pressure transfer table. The feedback error arithmetic also differs: compare CRAJ0 8:63C5 against the extra sign reversals in ODAL1FA 9:4BD5 and BWAK3N2 9:416C. That is a **static** difference, not observed reversal of a physical actuator. See the supplied CRAI8 strategy book, PDF pp. 1672–1676, and the three X4 notes for their specific conditions.
