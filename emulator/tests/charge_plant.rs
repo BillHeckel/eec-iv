@@ -69,7 +69,7 @@ mod charge_data;
 use charge_data::Scenario;
 const V8: Scenario = Scenario(concat!(env!("CARGO_MANIFEST_DIR"), "/../research/09-calibrations/ODAL1FA"));
 const V6: Scenario = Scenario(concat!(env!("CARGO_MANIFEST_DIR"), "/../research/09-calibrations/BWAK3N2"));
-const V6_ENGINE: &str = include_str!("../definitions/engines/ford-duratec-3.5-24v-v6.toml");
+const V6_ENGINE: &str = include_str!("../definitions/engines/ford-duratec-3.0-24v-v6.toml");
 const FOUR_VALVE: Scenario = Scenario(concat!(env!("CARGO_MANIFEST_DIR"), "/../research/09-calibrations/CRAJ0"));
 const FOUR_VALVE_ENGINE: &str = include_str!("../definitions/engines/ford-modular-4.6-dohc-4v.toml");
 
@@ -154,13 +154,28 @@ fn six_cylinder(raw: u16, reference: u16, tail: &[u8]) -> Session {
 }
 
 fn v6_model((mut s, text): (Session, String)) -> Session {
-    let profile = text.replace("litres = 1.6", "litres = 3.5")
+    let profile = text.replace("litres = 1.6", "litres = 3.0")
         .replace("valves_per_cylinder = 2", "valves_per_cylinder = 4");
     s.execute(Command::ChargePlant { profile: Some(profile) }).unwrap();
     s.execute(Command::ChargeEngine {
         engine: V6_ENGINE.into(), cell: V6.loaded_cell(),
     }).unwrap();
     s
+}
+
+#[test]
+fn duratec_30_rejects_the_previous_35_without_replacing_the_running_shaft() {
+    let mut s = six_cylinder(1200, 1500, &[0x27, 0xfb]);
+    run(&mut s, 3);
+    seconds(&mut s, 0.02);
+    assert!(plant(&s).shaft().unwrap().completed > 0);
+    let before = s.execute(Command::Charge).unwrap();
+    let engine = include_str!("../definitions/engines/ford-duratec-3.5-24v-v6.toml");
+    let err = s.execute(Command::ChargeEngine {
+        engine: engine.into(), cell: V6.loaded_cell(),
+    }).unwrap_err();
+    assert!(err.contains("engine geometry"), "{err}");
+    assert_eq!(s.execute(Command::Charge).unwrap(), before);
 }
 
 #[test]
@@ -176,8 +191,8 @@ fn six_cylinder_work_uses_selected_mass_and_one_sector_of_mean_torque() {
         let mass = f64::from(raw) * 0.45359237 / 1_000_000.0;
         assert!((c.input.m_air - mass).abs() < 1e-15);
         assert!((c.output.q_fuel_j - mass * 43_000_000.0 * 0.97 / 14.7).abs() < 1e-9);
-        let swept = PI * 0.0925_f64.powi(2) * 0.0867 / 4.0;
-        let speed = 1600.0 * PI * 0.0867 / 60.0;
+        let swept = PI * 0.089_f64.powi(2) * 0.0795 / 4.0;
+        let speed = 1600.0 * PI * 0.0795 / 60.0;
         let friction = 30_000.0 + 0.006 * c.output.pmax_pa + 5000.0 * speed + 85.0 * speed * speed;
         let net = c.output.work_j - swept * (3000.0 + friction);
         assert!((net - c.brake_nm * (2.0 * PI / 3.0)).abs() < 1e-9);

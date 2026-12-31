@@ -2,10 +2,29 @@
 
 **Topic ID:** `calibrations`  
 **Status:** Research partial (BOA IDs identified; BOA ROM dumps **not** obtained; 113 EEC-IV + 52 EEC-V public images, each beside its strategy ledger in `<strategy>/roms/`, catalogued in [roms/public/catalog.tsv](./roms/public/catalog.tsv))  
-**Last updated:** 2026-11-21  
+**Last updated:** 2026-12-31<br>
 **Depth:** deep for target IDs; dump integrity pending physical/community acquisition
 
 ## Purpose
+
+See the [worked BINs and test results](worked-bin-validation.md) for the six 8065 reset replays, three stock engine plants, two SHO X2J comparisons and separate flash-mode study.
+
+### BIN donor vehicles
+
+The owner identified these vehicles on 2026-12-31. The linked pages separate the origin of each BIN from the wiring diagrams and engine models used for comparison.
+
+| Vehicle | Application | Catch code | Hardware | PCM engineering number | Controller |
+|---|---|---|---|---|---|
+| [2003 Mercury Sable](BWAK3N2/README.md) | BWAK3 / BWAK3N2 | JQP4 | MP2-191 | 1F1F-12A650-GE | EEC-V 8065 |
+| [2003 Ford F-150](ODAL1FA/README.md) | ODAL1 / ODAL1FA | LGA2 | MPC-204 | 3L3A-12A650-LC | EEC-V 8065 |
+| [1993 Ford Taurus SHO](X2J/README.md) | X2J | X2J | Unknown | F2DF-12A650-AA (catalog lead only) | EEC-IV 8061 |
+
+The owner confirmed **MPC-204** and the Sable's **3.0 L Duratec 24V V6**.
+JQP4 / MP2-191 and LGA2 are catalog matches to the BIN identifiers, not
+readings from the donor labels. The vehicle pages give the sources and
+model-year discrepancies. A PCM engineering number is not a hardware code.
+
+### Broader calibration research
 
 For the three stock 8065 images, see the [SAD directive supplements and Ford connector crosswalks](sad-4.14/README.md) and the [cylinder-fill dynamometer experiments](charge-campaign/README.md). They are partial research records, not complete hardware ledgers.
 

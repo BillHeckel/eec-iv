@@ -1,5 +1,7 @@
 # ODAL1FA: input, charge and monitor checks
 
+**BIN source:** [2003 Ford F-150](ODAL1FA/README.md), identified by the owner. The truck's model year does not resolve the difference between the two-valve wiring reference and the three-valve simulation.
+
 Scope: [R6 only](8065-image-checks.md#reset-observations), calibration
 `968d52029ac206e0`. All addresses and register names are hexadecimal;
 arithmetic and counts are decimal unless marked otherwise. These are

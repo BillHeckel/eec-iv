@@ -1,5 +1,7 @@
 # BWAK3N2 charge selection and publication
 
+**BIN source:** [2003 Mercury Sable](BWAK3N2/README.md), identified by the owner. The owner also confirmed the 3.0 L Duratec 24V V6.
+
 The word to sample at the foreground divide is **0156**, not the divisor at
 1:32D0. Two writers can change it. The downstream result at 1288 and the
 copies at 012A and 012C are not necessarily current at the same instant.
@@ -96,8 +98,8 @@ the divisor nor an engine displacement can stand in for the live numerator.
 
 ## Stock V6 air model
 
-The [external profile](BWAK3N2/charge.toml) is for R2 only. The requested
-3.5 L and four valves per cylinder describe the intended plant, not decoded
+The [external profile](BWAK3N2/charge.toml) is for R2 only. The owner-specified
+3.0 L displacement and four valves per cylinder describe the intended plant, not decoded
 calibration data. The count byte at 1:3D02 is six. Air comes from the
 completed foreground write to 0156, never a displacement calculation,
 1216, 1210 or the reference. The profile deliberately has no default
@@ -184,13 +186,20 @@ This is not a plant or a complete ledger for the other exports.
 
 ## Conditional V6 cycle and loaded shaft
 
-**INFERENCE (mechanical model).** The [3.5 L V6 definition](../../emulator/definitions/engines/ford-duratec-3.5-24v-v6.toml)
-uses the [2008 24-valve example](https://www.myfordedge.com/specs/2008-ford-edge-specifications.php)
-for 92.5 mm bore, 86.7 mm stroke and 10.3:1 compression. This gives
-3495.78 cm³ from rounded dimensions. The [mechanical order](https://www.fordservicecontent.com/Ford_Content/vdirsnet/OwnerManual/Home/Content?variantid=6257&languageCode=en&countryCode=USA&Uid=G1774436&ProcUid=G1790388&userMarket=usa&div=f&vFilteringEnabled=False&buildtype=web)
-is 1, 4, 2, 5, 3, 6. These are reference choices, not identification
-of the vehicle, cylinder wiring or exact engine behind the calibration.
-See the definition for the rod assumption and the source of each field.
+**FACT (reference geometry).** The [Duratec 30 definition](../../emulator/definitions/engines/ford-duratec-3.0-24v-v6.toml)
+uses the [Sable 24V specifications](https://www.auto-data.net/en/mercury-sable-iv-3.0-v6-200hp-automatic-42631):
+89.0 mm bore, 79.5 mm stroke and 10.0:1 compression. The [Ford dimensions](https://performanceparts.ford.com/download/pdfs/EngineDimensions.pdf)
+give a 5.437 in mean rod length (138.0998 mm) for the 1997 to 2007 Duratec,
+not the pushrod V6. The [Duratec 30 service overview](https://www.tomorrowstechnician.com/engine-series-a-decade-of-the-duratec-30/)
+gives firing order 1, 4, 2, 5, 3, 6. It does not identify connector pins.
+
+**INFERENCE (cycle model).** Rounded bore and stroke yield 494.58 cm³ per
+cylinder, 2967.48 cm³ total. Cam events, burn law, friction and heat transfer
+remain estimates. The engine definition sets geometry, not the mass of air.
+The previous 3.5 L definition is retained for historical comparisons and a
+[geometry rejection test](../../emulator/tests/charge_plant.rs); do not pair
+it with the new R2 profile. S2, FB2, GS2, AS2 and the
+[dyno comparisons](charge-campaign/README.md) use the corrected 3.0 L plant.
 
 The [cell](BWAK3N2/cell.toml) asks what work this air could support
 under stated conditions. Each eligible point passes the accepted mass
@@ -215,13 +224,13 @@ pairs. No simulated shaft timing was returned to the ECU in S2.
 For example, at channel 1 = 24576 and the 1600 setting, the first
 four stores had no motion. The fifth seeded both trajectories. On
 publication 16 the controller still reported 6400 counts and both
-conditional points gave 296.53 N m at 1600 rpm. The independent
+conditional points gave 295.72 N m at 1600 rpm. The independent
 shaft projections differed:
 
 | Test brake (N m) | Shaft rpm | Completed sectors | Air through completed sectors (g) |
 |---:|---:|---:|---:|
-| 150 | 1794.04 | 11 | 6.784 |
-| 350 | 1529.10 | 10 | 6.168 |
+| 150 | 1793.31 | 11 | 6.784 |
+| 350 | 1527.87 | 10 | 6.168 |
 
 The [local regression](../../emulator/bench/tests/charge_bwak.rs)
 checks both endpoints and replays each command log. For a compact view,
@@ -234,7 +243,7 @@ dir=../research/09-calibrations/BWAK3N2
 load=150
 jq -nc --arg path "${BWAK3N2_ROM:?Set BWAK3N2_ROM to the stock compact image}" \
   --rawfile profile "$dir/charge.toml" --rawfile cell "$dir/cell.toml" \
-  --rawfile engine definitions/engines/ford-duratec-3.5-24v-v6.toml \
+  --rawfile engine definitions/engines/ford-duratec-3.0-24v-v6.toml \
   --rawfile shaft "$dir/shaft.toml" --arg load "$load" '
   {cmd:"load",path:$path,image_hash:"fnv1a64:8b37c7ba93993560",
    bank_map:[0,1,9,8],short_bank:1,states_per_second:8000000},
@@ -283,8 +292,8 @@ result:
 
 | Test brake (N m) | Fixed 013E | Feedback 013E | ECU rpm inferred | Shaft rpm projected |
 |---:|---:|---:|---:|---:|
-| 150 | 6400 | 7005 | 1751.25 | 1783.50 |
-| 350 | 6400 | 6191 | 1547.75 | 1527.45 |
+| 150 | 6400 | 7002 | 1750.50 | 1782.83 |
+| 350 | 6400 | 6188 | 1547.00 | 1526.16 |
 
 Match by load, input and **publication number**, not elapsed time. Of
 282 fresh writes, 108 had a different speed word from S2. None changed
@@ -311,11 +320,11 @@ missed this clear. The [current profile](BWAK3N2/charge.toml) records
 both sites and preserves the speed paired with the earlier fill.
 
 **FACT (Z2).** With the same 800, 350 N m setup, watch all writes to
-013E, not only value changes. The ninth period result was 1679. After
+013E, not only value changes. The ninth period result was 1567. After
 the clear, RAM and `speed_update.raw` both read zero, with writer
 0:3AAD. The next zero store advanced the independent clock again.
 Neither write changed the last publication (14), its `fill.speed_raw`
-(1899 from 0:3B2C), or the frozen shaft (12 completed sectors).
+(1816 from 0:3B2C), or the frozen shaft (12 completed sectors).
 
 The firmware and simulated shaft do not share one expiry mechanism.
 At 0:3A88 the controller loads 1640. It branches to the clear path
@@ -372,11 +381,11 @@ not the number of distinct values or individually inspected bus replies.
 
 | Site | Fixed waves, 18 runs | Timing feedback, 18 runs |
 |---|---:|---:|
-| Device read 0:4A6B | 4170 | 4647 |
-| Status check 0:39CA | 2154 | 2395 |
-| D8 test 0:5446 | 2154 | 2395 |
+| Device read 0:4A6B | 4170 | 4663 |
+| Status check 0:39CA | 2154 | 2401 |
+| D8 test 0:5446 | 2154 | 2401 |
 | D8 set 0:39CF, next test 0:5449, CA clear 0:5465, alternate arm 0:4FC0 | 0 each | 0 each |
-| Foreground publications 0:4FE7 | 2140 | 2377 |
+| Foreground publications 0:4FE7 | 2140 | 2384 |
 
 All 36 endpoints had 119E zero, 11AA equal to 2 and last fill 5703.
 At 800 and 350 N m each fixed-wave shaft ended stalled while the ECU
@@ -442,7 +451,7 @@ The 12 runs produced 432 fresh observations with no rejected fills.
 
 At 150 N m with feedback, store 46 gave 5572, 5703 and 5834 raw
 counts for requests 256, 512 and 768 respectively. The corresponding
-speed words were 8718, 8752 and 8795. All 12 pairs of charge reports
+speed words were 8722, 8756 and 8795. All 12 pairs of charge reports
 at stores 10 and 46 reproduced with only two uninterrupted instruction
 budgets, split at the input request. The [local stock test](../../emulator/bench/tests/charge_bwak.rs)
 also checks integrated mass during the handoff and replays the 256 case.
@@ -477,12 +486,12 @@ the newest normalized fill for every consumer's input or infer a
 physical spark event from this branch.
 
 **FACT (SC2, AS2 matrix).** Across 12 runs of 46 publications, 504
-samples had an active sector. In 100 its source time differed from
+samples had an active sector. In 101 its source time differed from
 that of the newest fill. In 43 of those the raw values were identical.
 The runner resolves each latch back to its actual publication by
 timestamp and checks the source time and word. With feedback, 150 N m
-and a 256 request, publication 15 was 9912 states after calculation.
-At publication 16 the active sector had latched that result 99804
+and a 256 request, publication 15 was 10032 states after calculation.
+At publication 16 the active sector had latched that result 99961
 states after calculation. Neither age is a hardware delay estimate.
 
 **UNKNOWN.** These diagnostic input steps establish a software path,

@@ -7,8 +7,8 @@ These are additive names and evidence for three specific inputs, not replacement
 | Image | Ford wiring and candidate join | SAD evidence | Timing and charge |
 |---|---|---|---|
 | CRAJ0 AOL3 | [C294](CRAJ0/hardware-interface.md), [cavity map](CRAJ0/pin-map.csv) | [Six passes](CRAJ0/CRAJ0-research.md) | [PIP return](CRAJ0/pip-return.md), [charge](../CRAJ0/charge.md) |
-| ODAL1FA 5.4 L 2WD automatic | [C175](ODAL1FA/hardware-interface.md), [cavity map](ODAL1FA/pin-map.csv) | [Six passes](ODAL1FA/ODAL1FA-evidence.md) | [PIP return](ODAL1FA/pip-return.md), [charge](../ODAL1FA-observations.md) |
-| BWAK3N2 stock | [C175, two years](BWAK3N2/hardware-interface.md), [cavity map](BWAK3N2/pin-map.csv) | [Six passes](BWAK3N2/research.md) | [PIP return](BWAK3N2/pip-return.md), [charge](../BWAK3N2-observations.md) |
+| [2003 Ford F-150](../ODAL1FA/README.md), ODAL1FA 5.4 L 2WD automatic | [C175](ODAL1FA/hardware-interface.md), [cavity map](ODAL1FA/pin-map.csv) | [Six passes](ODAL1FA/ODAL1FA-evidence.md) | [PIP return](ODAL1FA/pip-return.md), [charge](../ODAL1FA-observations.md) |
+| [2003 Mercury Sable](../BWAK3N2/README.md), BWAK3N2 stock | [C175, 2000/2001 Taurus comparison](BWAK3N2/hardware-interface.md), [cavity map](BWAK3N2/pin-map.csv) | [Six passes](BWAK3N2/research.md) | [PIP return](BWAK3N2/pip-return.md), [charge](../BWAK3N2-observations.md) |
 
 **Evidence boundary:** A Ford drawing supplies a circuit endpoint for the cited application. SAD supplies a candidate software path. A bench hit demonstrates execution in the simulator. None alone proves the board net or driver polarity. Preserve the CRAJ0 tank-sensor discrepancy, the ODAL1FA two-valve diagram versus three-valve simulation, and the BWAK3N2 ignition topology alternatives. The [simulated load experiments](../charge-campaign/README.md) use the requested test engines, not a change of donor identification.
 

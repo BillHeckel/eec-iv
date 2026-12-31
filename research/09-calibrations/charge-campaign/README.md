@@ -21,11 +21,11 @@ For each image also try `--watts 2400 --cap 12` to exercise the torque cap, `--c
 |---|---|---|---|---|---|
 | [CRAJ0, 4.6 L 4V V8](../CRAJ0/charge.toml) | 0:4031 to 01A0 | 1200 rpm | External 1 after write 8 | 200 N m | 64 writes |
 | [ODAL1FA, 5.4 L 3V V8](../ODAL1FA/charge.toml) | 0:50E1 to 10BA | 1200 rpm | External 1 after write 8 | 200 N m | 64 writes |
-| [BWAK3N2, 3.5 L 4V V6](../BWAK3N2/charge.toml) | 0:4FE7 to 0156 | 1600 rpm | On-chip 8 after write 10 | 150 N m | 46 writes |
+| [BWAK3N2, 3.0 L Duratec 24V V6](../BWAK3N2/charge.toml) | 0:4FE7 to 0156 | 1600 rpm | On-chip 8 after write 10 | 150 N m | 46 writes |
 
 **FACT, experiment inputs:** The V8 external-converter step is 24576 to 32768 counts. The V6 on-chip step is 512 to 256 counts. It exercises the crank preparation path, not another MAF channel. The V6 profile admits only the positively identified source. A rejected publication is not replaced with a guessed estimate.
 
-**INFERENCE:** The [mass scale](../8065-charge-scale.md), clocks and mechanical assumptions retain their existing uncertainty. The specified ODAL1FA 3V and BWAK3N2 3.5 L test engines are not claims about the [candidate donor harnesses](../sad-4.14/README.md). The charge model does not establish an injector, ignition or cylinder-to-connector assignment.
+**INFERENCE:** The [mass scale](../8065-charge-scale.md), clocks and mechanical assumptions retain their existing uncertainty. The Sable uses the owner-identified Duratec 30; the ODAL1FA three-valve model is a simulation choice. Neither model establishes an injector, ignition or cylinder-to-connector assignment for the [candidate harnesses](../sad-4.14/README.md).
 
 ## What the model checks
 
@@ -41,7 +41,7 @@ The sector history records the publication and its producing instruction indepen
 |---|---:|---:|---:|---:|---:|
 | CRAJ0 | 62 | 1652.51 | 1602.60 | 859.84 J | 62 of 62 |
 | ODAL1FA | 59 | 2082.82 | 2049.32 | 664.95 J | 49 of 59 |
-| BWAK3N2 | 41 | 2205.78 | 2183.61 | 522.18 J | 21 of 41 |
+| BWAK3N2 | 41 | 2206.49 | 2184.19 | 522.29 J | 22 of 41 |
 
 At 2.4 kW and 12 N m the transition is about 1910 rpm. The last column is a third run, not the 1.2 kW column. For a counterexample to an uninterrupted run use CRAJ0 with `--load 350` and the default feedback and accessory. Check the returned `end` and `status` rather than assuming every requested write occurred. A watch window can end without another publication, and a stale modeled shaft is not proof of a real stall. See each strategy's PIP return note in the [SAD index](../sad-4.14/README.md).
 
@@ -71,7 +71,7 @@ These use independent timing inputs and unchanged converter targets. The compari
 |---|---:|---:|---:|---:|
 | CRAJ0 4.6 L | −2.877 J | −14.65 | +13.03 / −14.06 | −3.28 / +3.28 |
 | ODAL1FA 5.4 L | −3.382 J | −15.00 | +12.25 / −12.84 | −3.04 / +2.84 |
-| BWAK3N2 3.5 L | −2.913 J | −6.92 | +11.18 / −11.38 | −1.83 / +1.83 |
+| BWAK3N2 3.0 L | −2.473 J | −5.92 | +11.77 / −11.85 | −1.89 / +1.89 |
 
 For a first sector at identical air and speed, the change in brake work must be the change in intake minus exhaust pressure times **one cylinder's swept volume**. The check uses bore and stroke from the external definition, not the rounded engine name. Dropping manifold pressure 5 kPa gave the same history as raising exhaust pressure 5 kPa. Raising both 5 kPa instead reproduced the complete control history and endpoint. This tests the pressure-difference term in [the cycle model](../../../emulator/src/cycle.rs), not a prediction of how a real intake changes air mass.
 

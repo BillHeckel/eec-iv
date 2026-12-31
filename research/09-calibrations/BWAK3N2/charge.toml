@@ -1,10 +1,10 @@
 # R2 compact stock only. No compatibility claim for race or full exports.
-name = "BWAK3N2 stock 3.5 L V6 4V"
+name = "BWAK3N2 stock 3.0 L Duratec 24V V6"
 src = "FACT R2, C2, F2, A2, M2, V2, SP2, SC2 and Z2 in ../BWAK3N2-observations.md and ../8065-charge-scale.md. Specified geometry; count checked. INFERENCE crank role, Q22 lb, quarter rpm and clock. UNKNOWN other selector paths and real sensor timing."
 strategy = "v4-97cd14d271992419"
 calibration = "0233d5ba1598f3d4"
 states_per_second = 8000000
-litres = 3.5
+litres = 3.0
 cylinders = 6
 valves_per_cylinder = 4
 count_at = "1:0x3D02"
