@@ -12,7 +12,7 @@ const DATA: Scenario = Scenario(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../research/09-calibrations/BWAK3N2"
 ));
-const ENGINE: &str = include_str!("../../definitions/engines/ford-duratec-3.5-24v-v6.toml");
+const ENGINE: &str = include_str!("../../definitions/engines/ford-duratec-3.0-24v-v6.toml");
 
 #[test]
 fn step_recipe_keeps_the_two_converters_and_clocks_distinct() {
@@ -45,7 +45,7 @@ fn step_recipe_keeps_the_two_converters_and_clocks_distinct() {
 #[test]
 fn stock_profile_has_six_cylinders_and_an_explicit_gate() {
     let p = ChargeProfile::parse(&DATA.read("charge.toml")).unwrap();
-    assert_eq!((p.cylinders, p.valves_per_cylinder, p.litres), (6, 4, 3.5));
+    assert_eq!((p.cylinders, p.valves_per_cylinder, p.litres), (6, 4, 3.0));
     // A missing half of a guard is not an unconditional selector.
     assert!(ChargeProfile::parse(&DATA.read("charge.toml").replace(", bit = 7", "")).is_err());
 }
@@ -417,7 +417,7 @@ fn conditional_shaft_load_is_not_a_controller_input() {
 #[test]
 #[ignore = "set BWAK3N2_ROM to the unmodified compact stock R2 image"]
 fn timing_feedback_changes_period_speed_not_the_crank_source() {
-    for (load, speed, sectors) in [(150, 7005, 11), (350, 6191, 10)] {
+    for (load, speed, sectors) in [(150, 7002, 11), (350, 6188, 10)] {
         let mut s = dyno(load, 1600);
         let arm = json!({"cmd":"charge_feedback","crank":0,"sync":6});
         assert_eq!(ask(&mut s, arm.clone())["feedback_active"], false);
@@ -483,8 +483,8 @@ fn rotating_ad_step_reaches_the_next_sector_through_the_actual_fill() {
     // These are diagnostic counts, not a calibrated temperature or pressure.
     let plan: Value = serde_json::from_str(&DATA.read("experiment.json")).unwrap();
     for (counts, first_raw, final_raw, final_speed) in [
-        (512, 5703, 5703, 8752),
-        (256, 5687, 5572, 8718),
+        (512, 5703, 5703, 8756),
+        (256, 5687, 5572, 8722),
         (768, 5736, 5834, 8795),
     ] {
         let mut s = stock();
@@ -681,7 +681,7 @@ fn feedback_expiry_and_repeated_speed_clears_leave_the_last_fill_intact() {
         assert_eq!(r["pc"], "0:0x3B2F");
     }
     let period = ask(&mut s, json!({"cmd":"charge"}));
-    assert_eq!(period["speed_update"]["raw"], 1679);
+    assert_eq!(period["speed_update"]["raw"], 1567);
     assert_eq!(period["speed_update"]["writer"], "0:0x3B2C");
     assert_eq!(period["speed_update"]["age_states"], 0);
     assert_eq!(period["publications"], 14);
@@ -699,7 +699,7 @@ fn feedback_expiry_and_repeated_speed_clears_leave_the_last_fill_intact() {
         c["speed_update"]["states"],
         ask(&mut s, json!({"cmd":"info"}))["states"]
     );
-    assert_eq!(c["fill"]["speed_raw"], 1899);
+    assert_eq!(c["fill"]["speed_raw"], 1816);
     assert_eq!(c["fill"]["speed_writer"], "0:0x3B2C");
     for key in [
         "states",
@@ -732,6 +732,6 @@ fn feedback_expiry_and_repeated_speed_clears_leave_the_last_fill_intact() {
             > c["speed_update"]["states"].as_u64().unwrap()
     );
     assert_eq!(later["fill"]["states"], c["fill"]["states"]);
-    assert_eq!(later["fill"]["speed_raw"], 1899);
+    assert_eq!(later["fill"]["speed_raw"], 1816);
     replay_endpoint(&mut s);
 }

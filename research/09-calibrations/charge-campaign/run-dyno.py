@@ -15,7 +15,7 @@ EMU = ROOT.parents[1] / "emulator"
 ENGINES = {
     "CRAJ0": "ford-modular-4.6-dohc-4v",
     "ODAL1FA": "ford-modular-5.4-sohc-3v",
-    "BWAK3N2": "ford-duratec-3.5-24v-v6",
+    "BWAK3N2": "ford-duratec-3.0-24v-v6",
 }
 
 

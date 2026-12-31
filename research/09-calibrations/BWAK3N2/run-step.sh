@@ -26,7 +26,7 @@ if [[ ! -f "$BWAK3N2_ROM" || ! -r "$BWAK3N2_ROM" ]]; then
 fi
 jq -c --arg rom "$BWAK3N2_ROM" --arg mode "$mode" --argjson adc "$adc" --arg load "$load" \
     --rawfile profile "$dir/charge.toml" --rawfile cell "$dir/cell.toml" \
-    --rawfile engine "$emu/definitions/engines/ford-duratec-3.5-24v-v6.toml" \
+    --rawfile engine "$emu/definitions/engines/ford-duratec-3.0-24v-v6.toml" \
     --rawfile shaft "$dir/shaft.toml" '
     ($shaft | split("\n")) as $lines |
     if ($lines | map(select(.=="load_nm = 150")) | length)==1
