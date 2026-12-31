@@ -59,7 +59,7 @@ class Bench:
 
 def run(key, image, *, feedback=True, rpm=None, target=None, watts=1200,
         cap=20, load=None, inertia=1.0, samples=None, curve=False,
-        bench=EMU / "target/release/eec-bench"):
+        bench=EMU / "target/release/eec-bench", observer=None):
     folder = ROOT / key
     plan = json.loads((folder / "experiment.json").read_text())
     profile = (folder / "charge.toml").read_text()
@@ -147,6 +147,8 @@ def run(key, image, *, feedback=True, rpm=None, target=None, watts=1200,
                           "not a new publication")
                     fills[f["states"]] = f
                     sources[f["source"]] += 1
+                    if observer is not None:
+                        observer("publication", f.copy())
                     if n == n_step:
                         b.ask(step)
             if r["status"] == "waiting":
@@ -196,6 +198,8 @@ def run(key, image, *, feedback=True, rpm=None, target=None, watts=1200,
                     reused += int(prev_fill == s)
                     prev_fill = s
                     checked += 1
+                    if observer is not None:
+                        observer("sector", row.copy())
                 check(r["completed"] == checked, "sector count mismatch")
             close(r["air_kg"], mass, "completed cylinder air")
             travel = math.radians(r["angle_deg"]) - checked * theta
@@ -211,6 +215,8 @@ def run(key, image, *, feedback=True, rpm=None, target=None, watts=1200,
             if r["status"] != "running":
                 end = "terminal_shaft"
                 break
+    if observer is not None:
+        observer("endpoint", r.copy())
     return dict(strategy=key, feedback=feedback, seed_rpm=rpm, target=target,
                 load_nm=load, curve=curve, inertia=inertia, watts=watts, cap_nm=cap,
                 requested=samples, accepted=len(fills), sources=dict(sources), end=end,

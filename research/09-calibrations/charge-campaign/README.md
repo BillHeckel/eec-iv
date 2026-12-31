@@ -44,3 +44,21 @@ The sector history records the publication and its producing instruction indepen
 | BWAK3N2 | 41 | 2205.78 | 2183.61 | 522.18 J | 21 of 41 |
 
 At 2.4 kW and 12 N m the transition is about 1910 rpm. The last column is a third run, not the 1.2 kW column. For a counterexample to an uninterrupted run use CRAJ0 with `--load 350` and the default feedback and accessory. Check the returned `end` and `status` rather than assuming every requested write occurred. A watch window can end without another publication, and a stale modeled shaft is not proof of a real stall. See each strategy's PIP return note in the [SAD index](../sad-4.14/README.md).
+
+## D2: why a loaded projection can finish faster
+
+**FACT, fixed timing experiment:** In the ODAL1FA pair the two sessions produced the same 64 firmware publications, including timestamps, sources, speed and raw mass. Both projections completed 65 sectors. The 1.2 kW case ended at 3442.21 rpm versus 3436.22 rpm without the accessory. This is not evidence that an accessory adds power.
+
+The observer found seven sectors that selected a different publication but only **one** that selected a different mass. Sector 15 started 147 model states before publication 16 in the control, and 121 states after it with the load. The control therefore used the normal estimate at publication 15; the loaded case used the alternate estimate at 16. The latter projection integrated about 0.474 g more air. Total differences, including partial travel, reconcile: 648.14 J more brake work less 49.65 J more dynamometer work and 372.42 J of accessory demand leaves 226.07 J more kinetic energy.
+
+**Controls:** CRAJ0 changed the selected publication twice but never the selected mass in the 57 common sectors. BWAK3N2 changed the publication four times without changing mass in the 49 common sectors, but the control completed one more sector. Do not equate equal publication counts with equal angular travel, or equal raw values with a common calculation time.
+
+```sh
+python3 compare-demand.py ODAL1FA "$ODAL1FA_ROM" --rpm 3000 --target 24576
+python3 compare-demand.py CRAJ0 "$AOL3_ROM" --rpm 3000 --target 24576
+python3 compare-demand.py BWAK3N2 "$BWAK3N2_ROM" --rpm 1600 --target 512
+```
+
+These use independent timing inputs and unchanged converter targets. The comparison rejects different publication sequences or an incomplete endpoint. It compares sector selection by publication time first and actual mass second. In feedback mode the shaft can change the timing seen by the firmware, so this fixed-input argument does not transfer.
+
+**Endpoint accounting:** A no-store window can still complete mechanical travel. For the D1 CRAJ0 350 N m example, 40 accepted writes precede expiry, with 38 completed sectors at the final read, not 37. The earlier total at the last watchpoint is insufficient. The replay checks an empty or rejected observation before deciding whether to expect a fill, but drains the shaft history before it returns. The endpoint speed of a stale shaft is frozen, not an observation of the engine continuing to turn.
