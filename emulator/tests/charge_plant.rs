@@ -312,6 +312,158 @@ fn reject_ambiguous_or_incomplete_brakes_atomically() {
     }
 }
 
+#[test]
+fn accessory_changes_from_capped_to_power_limited_only_at_a_sector_boundary() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let mut cell = brake_cell("[{rpm=0,nm=0},{rpm=6000,nm=400}]");
+    cell.push_str("\naccessory = {power_w=1260, max_nm=10.0}");
+    let mut s = configured(1000, 1200, 2400, true, cell);
+    seed(&mut s, 2, 5);
+    s.execute(Command::ChargeFeedback { crank: 2, sync: 5 }).unwrap();
+    run(&mut s, 3);
+    let start = plant(&s).shaft().unwrap();
+    let t0 = start.origin_states;
+    let sec = plant(&s).sector().unwrap();
+    assert_eq!((sec.dyno_nm, sec.accessory_nm, sec.load_nm), (80.0, 10.0, 90.0));
+    // The timing generator must accelerate against both loads. The seed
+    // phase has already advanced by t0 states when the shaft starts.
+    let alpha = sec.brake_nm - 90.0; // fixture inertia 1 kg m²
+    let angle = FRAC_PI_2 * (39063 - t0) as f64 / 78126.0;
+    let w0 = 40.0 * PI;
+    let dt = ((w0 * w0 + 2.0 * alpha * angle).sqrt() - w0) / alpha;
+    let first_edge = t0 + (dt * 6_250_000.0).ceil() as u64;
+    seconds(&mut s, 0.005);
+    let partial = plant(&s).shaft().unwrap();
+    assert!(partial.rpm * PI / 30.0 > 126.0 && partial.completed == 0);
+    assert_eq!(plant(&s).sector().unwrap().accessory_nm, 10.0);
+    assert!((partial.accessory_j - 10.0 * partial.angle_deg.to_radians()).abs() < 1e-10);
+    s.execute(Command::Snapshot { name: "loaded".into() }).unwrap();
+    run(&mut s, 70_000);
+    let edges = s.cpu().unwrap().bus.periph.hsi_edges;
+    assert_eq!(edges[2].iter().find(|e| e.state > 0).unwrap().state, first_edge);
+    let end = s.execute(Command::Charge).unwrap();
+    let history = s.execute(Command::ChargeSectors).unwrap();
+    let rows = history.get("sectors").unwrap().as_list().unwrap();
+    let p = plant(&s);
+    let r = p.shaft().unwrap();
+    assert!(r.completed > 2 && rows.len() as u64 == r.completed);
+    assert_eq!(p.fill().unwrap().rpm, 1200.0);
+    let mut dyno = 0.0;
+    let mut accessory = 0.0;
+    for ((row, _), report) in p.completed_sectors().zip(rows) {
+        let nm = (1260.0 / (row.start_rpm * PI / 30.0)).min(10.0);
+        assert!((row.dyno_nm - row.start_rpm / 15.0).abs() < 1e-10);
+        assert!((row.accessory_nm - nm).abs() < 1e-10);
+        assert_eq!(row.load_nm, row.dyno_nm + row.accessory_nm);
+        assert_eq!(row.load_j, row.dyno_j + row.accessory_j);
+        assert!((row.dyno_j - row.dyno_nm * FRAC_PI_2).abs() < 1e-10);
+        assert!((row.accessory_j - nm * FRAC_PI_2).abs() < 1e-10);
+        dyno += row.dyno_j;
+        accessory += row.accessory_j;
+        for (key, value) in [
+            ("dyno_nm", row.dyno_nm), ("accessory_nm", row.accessory_nm), ("load_nm", row.load_nm),
+            ("dyno_j", row.dyno_j), ("accessory_j", row.accessory_j), ("load_j", row.load_j),
+        ] {
+            assert_eq!(report.get(key).unwrap().as_f64(), Some(value));
+        }
+    }
+    let sec = p.sector().unwrap();
+    assert!(sec.accessory_nm < 10.0);
+    assert!((sec.accessory_nm * sec.start_rpm * PI / 30.0 - 1260.0).abs() < 1e-10);
+    let tail = r.angle_deg.to_radians() - r.completed as f64 * FRAC_PI_2;
+    assert!((r.dyno_j - dyno - sec.dyno_nm * tail).abs() < 1e-9);
+    assert!((r.accessory_j - accessory - sec.accessory_nm * tail).abs() < 1e-9);
+    assert_eq!(r.load_j, r.dyno_j + r.accessory_j);
+    assert!((r.kinetic_j - start.kinetic_j - r.brake_j + r.load_j).abs() < 1e-8);
+    let report = end.get("shaft").unwrap();
+    assert_eq!(report.get("dyno_j").unwrap().as_f64(), Some(r.dyno_j));
+    assert_eq!(report.get("accessory_j").unwrap().as_f64(), Some(r.accessory_j));
+    let current = report.get("sector").unwrap();
+    assert_eq!(current.get("dyno_nm").unwrap().as_f64(), Some(sec.dyno_nm));
+    assert_eq!(current.get("accessory_nm").unwrap().as_f64(), Some(sec.accessory_nm));
+    s.execute(Command::Restore { name: "loaded".into() }).unwrap();
+    run(&mut s, 12_345);
+    s.execute(Command::ChargeSectors).unwrap();
+    run(&mut s, 57_655);
+    assert_eq!(s.execute(Command::Charge).unwrap(), end);
+    assert_eq!(s.execute(Command::ChargeSectors).unwrap(), history);
+    assert_eq!(s.cpu().unwrap().bus.periph.hsi_edges, edges);
+}
+
+#[test]
+fn capped_accessory_matches_equivalent_fixed_dyno_even_after_history_wraps() {
+    use eec_emu::charge::SECTOR_HISTORY;
+    let fixed = V8.loaded_cell();
+    let split = fixed.replace("load_nm = 200", "load_nm = 190\naccessory = {power_w=7500, max_nm=10}");
+    let mut a = configured(1000, 1200, 8000, true, fixed);
+    let mut b = configured(1000, 1200, 8000, true, split);
+    for s in [&mut a, &mut b] { seconds(s, 0.17); }
+    let plain = plant(&a).shaft().unwrap();
+    let loaded = plant(&b).shaft().unwrap();
+    assert!(loaded.completed > SECTOR_HISTORY as u64);
+    assert_eq!(plant(&b).completed_sectors().count(), SECTOR_HISTORY);
+    assert_eq!(plain.completed, loaded.completed);
+    assert_eq!((plain.rpm, plain.angle_deg, plain.brake_j), (loaded.rpm, loaded.angle_deg, loaded.brake_j));
+    assert_eq!(plain.load_j, plain.dyno_j);
+    assert_eq!(plain.accessory_j, 0.0);
+    assert_eq!(plant(&a).sector().unwrap().accessory_nm, 0.0);
+    assert!(plant(&a).completed_sectors().all(|(r, _)| r.accessory_j == 0.0 && r.load_j == r.dyno_j));
+    assert!(plant(&b).completed_sectors().all(|(r, _)| (r.dyno_nm, r.accessory_nm) == (190.0, 10.0)));
+    assert!((loaded.accessory_j - 10.0 * loaded.angle_deg.to_radians()).abs() < 1e-9);
+    assert!((plain.load_j - loaded.load_j).abs() < 1e-9);
+}
+
+#[test]
+fn accessory_work_stops_at_stall_or_expiry_including_the_partial_sector() {
+    use eec_emu::charge::ShaftStatus;
+    let cell = format!("{}\naccessory = {{power_w=1200, max_nm=20}}", V8.loaded_cell());
+    for (speed, repeat, status) in [(360, true, ShaftStatus::Stalled), (2400, false, ShaftStatus::Stale)] {
+        let mut s = configured(0, 1200, speed, repeat, cell.clone());
+        run(&mut s, 3);
+        let initial = plant(&s).shaft().unwrap();
+        seconds(&mut s, 0.12);
+        let p = plant(&s);
+        let r = p.shaft().unwrap();
+        assert_eq!(r.status, status);
+        let tail = (r.angle_deg - 90.0 * r.completed as f64).to_radians();
+        assert!(tail > 0.0 && tail < std::f64::consts::FRAC_PI_2);
+        let completed: f64 = p.completed_sectors().map(|(row, _)| row.accessory_j).sum();
+        assert!((r.accessory_j - completed - p.sector().unwrap().accessory_nm * tail).abs() < 1e-9);
+        assert!((r.kinetic_j - initial.kinetic_j - r.brake_j + r.dyno_j + r.accessory_j).abs() < 1e-8);
+        if status == ShaftStatus::Stalled {
+            assert_eq!((r.completed, r.rpm, p.sector().unwrap().accessory_nm), (0, 0.0, 20.0));
+        } else {
+            assert!(r.completed > 0);
+            assert_eq!(r.stale_after_states, Some(initial.origin_states + 312500));
+        }
+        seconds(&mut s, 0.02);
+        assert_eq!(plant(&s).shaft(), Some(r));
+    }
+}
+
+#[test]
+fn bad_accessory_never_replaces_a_running_projection() {
+    let mut s = shaft(1000, true, 200);
+    seconds(&mut s, 0.02);
+    let before = s.execute(Command::Charge).unwrap();
+    let history = s.execute(Command::ChargeSectors).unwrap();
+    for value in [
+        "false", "[]", "{}", "{power_w=10}", "{max_nm=1}",
+        "{power_w=0,max_nm=2}", "{power_w=2,max_nm=0.0}",
+        "{power_w=-1,max_nm=2}", "{power_w=2,max_nm=-1}",
+        "{power_w=1e999,max_nm=2}", "{power_w=2,max_nm=nan}",
+        "{power_w=1e9,max_nm=1}", "{power_w=1,max_nm=100001}",
+        "{power_w=true,max_nm=1}", "{power_w=1,max_nm=\"2\"}",
+        "{power_w=1,max_nm=1,other=0}", "{power_w=1,power_w=2,max_nm=1}",
+        "{power_w=1,max_nm=1}\nunknown=1",
+    ] {
+        let cell = format!("{}\naccessory = {value}", V8.loaded_cell());
+        assert!(s.execute(Command::ChargeEngine { engine: ENGINE.into(), cell }).is_err(), "{value}");
+        assert_eq!(s.execute(Command::Charge).unwrap(), before);
+        assert_eq!(s.execute(Command::ChargeSectors).unwrap(), history);
+    }
+}
+
 fn seconds(s: &mut Session, dt: f64) {
     s.execute(Command::Run(RunLength::Seconds(dt))).unwrap();
 }

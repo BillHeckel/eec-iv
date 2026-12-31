@@ -6,13 +6,46 @@ use crate::toml::Value;
 use std::collections::VecDeque;
 use std::f64::consts::PI;
 
+const MAX_RPM: f64 = 20000.0;
+const MAX_NM: f64 = 1e5;
+
 #[derive(Clone, Debug)]
 pub(super) struct Drive {
     src: String,
     order: Vec<u32>,
     inertia: f64,
-    load: Brake,
+    dyno: Brake,
+    accessory: Option<Accessory>,
     limit: f64,
+}
+
+/// INFERENCE: an independent shaft-power demand with a low-speed torque
+/// limit. Both values are test-cell inputs, not controller observations.
+#[derive(Clone, Debug)]
+struct Accessory {
+    power_w: f64,
+    max_nm: f64,
+}
+
+impl Accessory {
+    fn parse(value: &Value) -> Result<Self, ChargeError> {
+        let Value::Table(t) = value else { return Err(field("shaft.accessory")) };
+        if t.entries.len() != 2 { return Err(field("shaft.accessory fields")) }
+        let positive = |key: &str, max: f64| {
+            t.get(key).and_then(Value::as_f64).filter(|&v| v > 0.0 && v <= max)
+                .ok_or_else(|| field(&format!("shaft.accessory.{key}")))
+        };
+        Ok(Self {
+            // Bound the request by the parser's torque and speed envelope.
+            power_w: positive("power_w", MAX_NM * MAX_RPM * PI / 30.0)?,
+            max_nm: positive("max_nm", MAX_NM)?,
+        })
+    }
+
+    fn at(&self, omega: f64) -> f64 {
+        // Compare powers before dividing, including in the limit at rest.
+        if self.power_w >= self.max_nm * omega { self.max_nm } else { self.power_w / omega }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -40,14 +73,15 @@ impl Brake {
 impl Drive {
     pub(super) fn parse(value: &Value, order: Vec<u32>) -> Result<Self, ChargeError> {
         let Value::Table(t) = value else { return Err(field("shaft")) };
-        if t.entries.len() != 4 { return Err(field("shaft fields")) }
+        let accessory = t.get("accessory").map(Accessory::parse).transpose()?;
+        if t.entries.len() != 4 + usize::from(accessory.is_some()) { return Err(field("shaft fields")) }
         let src = t.get("src").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or_else(|| field("shaft.src"))?;
         let number = |k: &str, lo: f64, hi: f64| {
             t.get(k).and_then(Value::as_f64).filter(|v| (lo..=hi).contains(v)).ok_or_else(|| field(k))
         };
-        let limit = number("max_rpm", 1.0, 20000.0)?;
-        let load = match (t.get("load_nm"), t.get("load_curve")) {
-            (Some(_), None) => Brake::Fixed(number("load_nm", 0.0, 1e5)?),
+        let limit = number("max_rpm", 1.0, MAX_RPM)?;
+        let dyno = match (t.get("load_nm"), t.get("load_curve")) {
+            (Some(_), None) => Brake::Fixed(number("load_nm", 0.0, MAX_NM)?),
             (None, Some(Value::Array(rows))) if (2..=64).contains(&rows.len()) => {
                 let bad = || field("shaft.load_curve");
                 let mut points = Vec::with_capacity(rows.len());
@@ -55,7 +89,7 @@ impl Drive {
                     let Value::Table(p) = row else { return Err(bad()) };
                     let rpm = p.get("rpm").and_then(Value::as_f64).ok_or_else(bad)?;
                     let nm = p.get("nm").and_then(Value::as_f64).ok_or_else(bad)?;
-                    if p.entries.len() != 2 || !(0.0..=20000.0).contains(&rpm) || !(0.0..=1e5).contains(&nm)
+                    if p.entries.len() != 2 || !(0.0..=MAX_RPM).contains(&rpm) || !(0.0..=MAX_NM).contains(&nm)
                         || points.last().is_some_and(|&(r, _)| r >= rpm) { return Err(bad()) }
                     points.push((rpm, nm));
                 }
@@ -67,7 +101,7 @@ impl Drive {
         Ok(Self {
             src: src.into(), order,
             inertia: number("inertia_kg_m2", 0.001, 1e4)?,
-            load, limit: limit * PI / 30.0,
+            dyno, accessory, limit: limit * PI / 30.0,
         })
     }
 
@@ -96,6 +130,9 @@ pub struct ShaftReading {
     pub kinetic_j: f64,
     /// Accumulated shaft work, including the fractional sector.
     pub brake_j: f64,
+    pub dyno_j: f64,
+    pub accessory_j: f64,
+    /// Total resisting work: dynamometer plus accessory.
     pub load_j: f64,
     /// Only completed sectors are counted here. A misfire still turns the crank.
     pub completed: u64,
@@ -117,6 +154,9 @@ pub struct ChargeSector<'a> {
     pub source: &'a str,
     pub start_rpm: f64,
     pub brake_nm: f64,
+    pub dyno_nm: f64,
+    pub accessory_nm: f64,
+    /// Total resistance held over this sector.
     pub load_nm: f64,
     pub misfire: bool,
 }
@@ -135,7 +175,12 @@ pub struct CompletedSector {
     pub fill: Fill,
     pub start_rpm: f64,
     pub end_rpm: f64,
+    pub dyno_nm: f64,
+    pub accessory_nm: f64,
+    pub load_nm: f64,
     pub brake_j: f64,
+    pub dyno_j: f64,
+    pub accessory_j: f64,
     pub load_j: f64,
     pub misfire: bool,
 }
@@ -156,19 +201,23 @@ pub(super) struct Rotor {
     start_s: f64,
     omega: f64,
     prior_j: f64,
-    prior_load_j: f64,
-    load_nm: f64,
+    prior_dyno_j: f64,
+    prior_accessory_j: f64,
+    dyno_nm: f64,
+    accessory_nm: f64,
     torque: f64,
     misfire: bool,
     mass_kg: f64,
 }
 
 impl Rotor {
+    fn load_nm(&self) -> f64 { self.dyno_nm + self.accessory_nm }
+
     /// The elapsed time from the experiment origin to a given offset in
     /// this sector. None if motion terminates before the requested angle.
     pub(super) fn crossing(&self, d: &Drive, fraction: f64) -> Option<f64> {
         let delta = fraction * d.sector();
-        let alpha = (self.torque - self.load_nm) / d.inertia;
+        let alpha = (self.torque - self.load_nm()) / d.inertia;
         let w2 = self.omega * self.omega + 2.0 * alpha * delta;
         if !(0.0..d.limit * d.limit).contains(&w2) { return None }
         Some(self.start_s + 2.0 * delta / (self.omega + w2.sqrt()))
@@ -180,13 +229,15 @@ impl Rotor {
             reading: ShaftReading {
                 status: ShaftStatus::Running, stale_after_states: None,
                 origin_states: f.states, rpm: f.rpm, angle_deg: 0.0,
-                kinetic_j: 0.5 * d.inertia * omega * omega, brake_j: 0.0, load_j: 0.0,
+                kinetic_j: 0.5 * d.inertia * omega * omega, brake_j: 0.0,
+                dyno_j: 0.0, accessory_j: 0.0, load_j: 0.0,
                 completed: 0, burned: 0, air_kg: 0.0, last_cylinder: None,
                 latched_states: f.states, latched_raw: f.raw,
             },
             latched: None,
             history: VecDeque::new(),
-            start_s: 0.0, omega, prior_j: 0.0, prior_load_j: 0.0, load_nm: 0.0,
+            start_s: 0.0, omega, prior_j: 0.0, prior_dyno_j: 0.0, prior_accessory_j: 0.0,
+            dyno_nm: 0.0, accessory_nm: 0.0,
             torque: 0.0, misfire: true, mass_kg: 0.0,
         };
         if omega >= d.limit {
@@ -207,7 +258,8 @@ impl Rotor {
         self.reading.latched_states = f.states;
         self.reading.latched_raw = f.raw;
         self.torque = c.brake_nm;
-        self.load_nm = d.load.at(c.input.rpm);
+        self.dyno_nm = d.dyno.at(c.input.rpm);
+        self.accessory_nm = d.accessory.as_ref().map_or(0.0, |a| a.at(self.omega));
         self.misfire = c.output.misfire;
         self.mass_kg = c.input.m_air;
     }
@@ -218,7 +270,8 @@ impl Rotor {
         let target = now.min(expiry).saturating_sub(self.reading.origin_states) as f64 / clock as f64;
         let step = d.sector();
         while self.reading.status == Running && target > self.start_s {
-            let alpha = (self.torque - self.load_nm) / d.inertia;
+            let load_nm = self.load_nm();
+            let alpha = (self.torque - load_nm) / d.inertia;
             // w1² = w0² + 2 a theta. Solve by mean speed, avoiding
             // cancellation for nearly balanced loads and division by zero.
             let w2 = self.omega * self.omega + 2.0 * alpha * step;
@@ -245,10 +298,12 @@ impl Rotor {
             r.rpm = w * 30.0 / PI;
             r.kinetic_j = 0.5 * d.inertia * w * w;
             r.brake_j = self.prior_j + self.torque * delta;
-            r.load_j = match d.load {
+            r.dyno_j = match d.dyno {
                 Brake::Fixed(nm) => nm * angle,
-                Brake::Curve(_) => self.prior_load_j + self.load_nm * delta,
+                Brake::Curve(_) => self.prior_dyno_j + self.dyno_nm * delta,
             };
+            r.accessory_j = self.prior_accessory_j + self.accessory_nm * delta;
+            r.load_j = r.dyno_j + r.accessory_j;
             if !crossed { break }
             if state != Running {
                 r.status = state;
@@ -258,13 +313,17 @@ impl Rotor {
             // replacement. A single advance can span multiple boundaries.
             let Some(used) = self.latched else { r.status = Invalid; return };
             let cylinder = d.order[(r.completed % d.order.len() as u64) as usize];
+            let dyno_j = self.dyno_nm * step;
+            let accessory_j = self.accessory_nm * step;
             if self.history.len() == SECTOR_HISTORY { self.history.pop_front(); }
             self.history.push_back(CompletedSector {
                 number: r.completed + 1, cylinder,
                 start_states: state_at(r.origin_states, clock, self.start_s),
                 end_states: state_at(r.origin_states, clock, edge),
                 fill: used, start_rpm: self.omega * 30.0 / PI, end_rpm: r.rpm,
-                brake_j: self.torque * step, load_j: self.load_nm * step, misfire: self.misfire,
+                dyno_nm: self.dyno_nm, accessory_nm: self.accessory_nm, load_nm,
+                brake_j: self.torque * step, dyno_j, accessory_j, load_j: dyno_j + accessory_j,
+                misfire: self.misfire,
             });
             r.last_cylinder = Some(cylinder);
             r.completed += 1;
@@ -273,7 +332,8 @@ impl Rotor {
             self.start_s = edge;
             self.omega = end;
             self.prior_j = r.brake_j;
-            self.prior_load_j = r.load_j;
+            self.prior_dyno_j = r.dyno_j;
+            self.prior_accessory_j = r.accessory_j;
             self.latch(cell, d, f);
         }
         if now > expiry && self.reading.status == Running {
@@ -311,7 +371,8 @@ impl ChargePlant {
             cylinder: drive.order[(r.completed % drive.order.len() as u64) as usize],
             fill, source: &self.profile.sources[fill.source].name,
             start_rpm: rotor.omega * 30.0 / PI,
-            brake_nm: rotor.torque, load_nm: rotor.load_nm, misfire: rotor.misfire,
+            brake_nm: rotor.torque, dyno_nm: rotor.dyno_nm, accessory_nm: rotor.accessory_nm,
+            load_nm: rotor.load_nm(), misfire: rotor.misfire,
         })
     }
 

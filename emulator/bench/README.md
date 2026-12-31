@@ -831,11 +831,31 @@ The optional `[shaft]` section requires `src`, combined inertia
 
 The curve is interpolated linearly at **sector-start shaft speed** and held
 until the next sector. This is a sampled dynamometer command, not continuous
-drag, a controller command or a torque curve for the engine. Read the
-applied resistance in `shaft.sector.load_nm`. Both the timing generator and
-shaft use that same resistance. Sum each sector's load times its angle in
-radians, including any partial travel, rather than multiplying the latest
-load by cumulative travel.
+drag, a controller command or a torque curve for the engine.
+
+To add a separate parasitic load, include this optional line inside
+`[shaft]` alongside the brake. Omit it for zero accessory torque and work.
+
+```toml
+# INFERENCE: hypothetical shaft load, not a measured accessory.
+accessory = { power_w = 1200, max_nm = 20 }
+```
+
+Both numbers must be positive and finite. The parser limits `max_nm` to
+100000 N m and `power_w` to the power at 100000 N m and 20000 rpm
+(`100000 * 20000 * pi / 30` W). At each sector start, the model requests
+`power_w / omega` N m at the mechanical speed in radians per second,
+limited to `max_nm` at low speed. It holds that torque, not power, until
+the next sector. This approximation does not model a specific device.
+Identify the test condition in `shaft.src` and compare against measured
+shaft torque over speed before using it for a real accessory.
+
+In `shaft.sector`, `dyno_nm` is the brake setting after interpolation,
+`accessory_nm` is the sampled parasitic torque and `load_nm` is their sum.
+Both timing feedback and motion use the sum. The engine's signed
+`brake_nm` is separate. Work is torque times actual angular travel in
+radians, including partial travel. Do not multiply requested power by
+elapsed time or the latest torque by cumulative travel.
 
 Both inputs and resulting motion are simulated. The first
 eligible positive-speed publication after attachment seeds the shaft. After that,
@@ -850,8 +870,10 @@ a coincident store affects a later sector. The first sector is the first
 entry in the engine's mechanical firing order, not a measured sync edge.
 
 Read `charge.shaft` (the `shaft` field of the `charge` reply). `angle_deg`,
-`brake_j`, `load_j` and `kinetic_j` include fractional travel. `completed`,
-`burned`, `last_cylinder` and `air_kg` count completed sectors only.
+`brake_j`, `dyno_j`, `accessory_j`, `load_j` and `kinetic_j` include
+fractional travel. The change in kinetic energy is `brake_j - load_j`,
+where `load_j = dyno_j + accessory_j`. Do not subtract either load twice.
+`completed`, `burned`, `last_cylinder` and `air_kg` count completed sectors only.
 `latched_states` and `latched_raw` identify the charge used for the
 current sector. Missing configuration returns null; `waiting` precedes
 motion. A stall, the projection boundary, signal loss, stale data or
@@ -888,8 +910,10 @@ you recorded, there is a gap. A new projection starts a new history.
 Each row gives the cylinder, start/end model states and rpm, the
 publication (`fill_states`, `raw`, `source`), optional calculation
 site and time (`source_writer`, `source_states`), inferred `air_kg`,
-model `misfire` and signed `brake_j` and resisting `load_j`. Energies
-are per sector, not cumulative. These are results of the experimental
+model `misfire` and signed `brake_j`. Each row also records the sampled
+resistance (`dyno_nm`, `accessory_nm`, total `load_nm`) and its work
+(`dyno_j`, `accessory_j`, total `load_j`). Energies are per sector,
+not cumulative. These are results of the experimental
 cell. Compare complete mass to `shaft.air_kg`, but add the partial
 sector before comparing accumulated work. A stop in a sector does not
 complete that cylinder. Snapshots retain the bounded history.
