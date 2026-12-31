@@ -20,6 +20,7 @@ Use a working copy of the matching SAD commands and comments. Append the matchin
 - **X2, `x2-pip.dir`:** The strategy's PIP loss, speed clear and recovery sites in the timing notes.
 - **X3, `x3-air.dir`:** [Secondary-air dispatch](air-dispatch.md), including the status-only branch and a reproducible arrival-counter check.
 - **X4, `x4-pressure.dir`:** [CRAJ0](CRAJ0/pressure.md), [ODAL1FA](ODAL1FA/pressure.md) and [BWAK3N2](BWAK3N2/pressure.md) pressure acquisition, filter eligibility, reported flow and feedback.
+- **X5, `x5-oxygen.dir`:** [CRAJ0](CRAJ0/oxygen.md), [ODAL1FA](ODAL1FA/oxygen.md) and [BWAK3N2](BWAK3N2/oxygen.md) signed samples, task handoff and diagnostic reports.
 
 Run SAD 4.0.14.3 with the stock stem, check the message file for rejected commands, and compare the ordered addresses, displayed bytes, fill ranges, instruction classes and direct control operands with the unannotated working pair. Pseudocode and labels can change; the bytes and branch destinations must not. Indexed references do not always render an accepted RAM symbol in the pseudocode. A ROM-bank prefix can also be the executable start rather than the following opcode.
 
@@ -48,3 +49,15 @@ The full CRAJ0 input includes four 8192-byte regions below the banked ROM window
 | BWAK3N2 | 0386 to 125C | 1258 | 9:40BC | The normal startup could hold the previous filter while 0386 changed. With delayed timing the filter moved, but 1254 stayed zero. |
 
 The closed-time comparison selected the no-flow arm in each test. These are addresses, not values from a pressure transfer table. The feedback error arithmetic also differs: compare CRAJ0 8:63C5 against the extra sign reversals in ODAL1FA 9:4BD5 and BWAK3N2 9:416C. That is a **static** difference, not observed reversal of a physical actuator. See the supplied CRAI8 strategy book, PDF pp. 1672–1676, and the three X4 notes for their specific conditions.
+
+## Which oxygen sample did the report use?
+
+**FACT, X5:** On all three images the external converter's commands 2 and 3 fed the two logical front channels; 4 and 5 fed the rear. The reported byte used a previously processed value. The current front calculation itself read a saved signed pair from the fixed-rate task. The rear calculation instead used the raw main scan. Bit 5 selected the sign in the exercised conversion; the later nonnegative result can hide that distinction.
+
+| Image | Front fixed pair | Background front signed pair | Background rear signed pair | Empty queue observation |
+|---|---|---|---|---|
+| CRAJ0 | 13B2/13B4 | 0166/0168 | 016A/016C | Clear path at 0:236F, no transfer |
+| ODAL1FA | F068/F06A | 01B0/01B2 | 01B4/01B6 | 8:D594 visited with equal offsets |
+| BWAK3N2 | 0634/0636 | 03A0/03A2 | 03A4/03A6 | 8:F852 visited with equal offsets |
+
+To test a disagreement, record the incoming tag, the fixed-task write, both background signed stores, the nonnegative result and the next report. A last-writer sample alone misses the double write. An input step between tasks can affect the rear a pass earlier than the front. Neither a universal delay in milliseconds nor an active catalyst test follows from these windows. Compare the supplied CRAI8 book, PDF pp. 1292–1294 and 1333–1334; the channel addresses above are from the respective images.
