@@ -62,3 +62,25 @@ python3 compare-demand.py BWAK3N2 "$BWAK3N2_ROM" --rpm 1600 --target 512
 These use independent timing inputs and unchanged converter targets. The comparison rejects different publication sequences or an incomplete endpoint. It compares sector selection by publication time first and actual mass second. In feedback mode the shaft can change the timing seen by the firmware, so this fixed-input argument does not transfer.
 
 **Endpoint accounting:** A no-store window can still complete mechanical travel. For the D1 CRAJ0 350 N m example, 40 accepted writes precede expiry, with 38 completed sectors at the final read, not 37. The earlier total at the last watchpoint is insufficient. The replay checks an empty or rejected observation before deciding whether to expect a fill, but drains the shaft history before it returns. The endpoint speed of a stale shaft is frozen, not an observation of the engine continuing to turn.
+
+## D3: separating pumping loss from charge and wall temperature
+
+**FACT, model checks:** Each set uses a fixed timing generator, the ordinary converter step and the same 1.2 kW accessory. The control and seven independent changes must have identical firmware publications and instruction totals. Only the external cycle conditions change. These are not simulated ECU temperature inputs or claims about the temperature sensors.
+
+| Test engine | First sector, exhaust +5 kPa | Endpoint rpm change, exhaust +5 kPa | Fresh gas −15 / +15 K, rpm change | Wall −25 / +25 K, rpm change |
+|---|---:|---:|---:|---:|
+| CRAJ0 4.6 L | −2.877 J | −14.65 | +13.03 / −14.06 | −3.28 / +3.28 |
+| ODAL1FA 5.4 L | −3.382 J | −15.00 | +12.25 / −12.84 | −3.04 / +2.84 |
+| BWAK3N2 3.5 L | −2.913 J | −6.92 | +11.18 / −11.38 | −1.83 / +1.83 |
+
+For a first sector at identical air and speed, the change in brake work must be the change in intake minus exhaust pressure times **one cylinder's swept volume**. The check uses bore and stroke from the external definition, not the rounded engine name. Dropping manifold pressure 5 kPa gave the same history as raising exhaust pressure 5 kPa. Raising both 5 kPa instead reproduced the complete control history and endpoint. This tests the pressure-difference term in [the cycle model](../../../emulator/src/cycle.rs), not a prediction of how a real intake changes air mass.
+
+The initial fresh gas was 320 K and the wall 425 K. Temperature changes affect the cycle result, not the firmware's charge conversion. Do not multiply the first work difference by the final cylinder count: subsequent speed and charge selection can diverge. In the default ODAL1FA exhaust test, two overlapping sectors used a different mass despite identical publications. These differences are sensitivities under assumed boundaries, not corrections to the engine definitions.
+
+```sh
+python3 compare-cell.py CRAJ0 "$AOL3_ROM"
+python3 compare-cell.py ODAL1FA "$ODAL1FA_ROM"
+python3 compare-cell.py BWAK3N2 "$BWAK3N2_ROM"
+```
+
+For a second control append `--curve --rpm 2400 --inertia 1.5`. All three first-sector and equal-pressure checks held with the speed-dependent load as well. The table gives only the default straight-load experiments.

@@ -57,9 +57,26 @@ class Bench:
         return r
 
 
+def vary_cell(text, changes):
+    """A bounded test-cell perturbation, never a calibration or sensor write."""
+    limits = {"manifold_pa": 10000, "exhaust_pa": 10000, "fresh_k": 20, "wall_k": 30}
+    base = tomllib.loads(text)
+    for key, delta in changes.items():
+        check(key in limits and type(delta) is int and abs(delta) <= limits[key],
+              "unsupported boundary change")
+        base[key] += delta
+    lines = []
+    for line in text.splitlines():
+        name = line.partition("=")[0].strip()
+        lines.append(f"{name} = {base[name]}" if name in changes else line)
+    updated = "\n".join(lines) + "\n"
+    check(tomllib.loads(updated) == base, "test-cell change did not round trip")
+    return updated
+
+
 def run(key, image, *, feedback=True, rpm=None, target=None, watts=1200,
         cap=20, load=None, inertia=1.0, samples=None, curve=False,
-        bench=EMU / "target/release/eec-bench", observer=None):
+        bench=EMU / "target/release/eec-bench", observer=None, boundary=None):
     folder = ROOT / key
     plan = json.loads((folder / "experiment.json").read_text())
     profile = (folder / "charge.toml").read_text()
@@ -67,6 +84,8 @@ def run(key, image, *, feedback=True, rpm=None, target=None, watts=1200,
     engine = (EMU / "definitions/engines" / (ENGINES[key] + ".toml")).read_text()
     order = tomllib.loads(engine)["geometry"]["firing_order"]["v"]
     cell = (folder / "cell.toml").read_text()
+    if boundary:
+        cell = vary_cell(cell, boundary)
     shaft = tomllib.loads((folder / "shaft.toml").read_text())["shaft"]
     default_rpm = next(q["rpm"] for q in plan["stimulus"] if q["cmd"] == "set_pip_rpm")
     v6 = config["cylinders"] == 6
