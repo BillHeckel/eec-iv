@@ -7,6 +7,8 @@
 
 ## Purpose
 
+See the [worked BINs and test results](worked-bin-validation.md) for the six 8065 reset replays, three stock engine plants, two SHO X2J comparisons and separate flash-mode study.
+
 For the three stock 8065 images, see the [SAD directive supplements and Ford connector crosswalks](sad-4.14/README.md) and the [cylinder-fill dynamometer experiments](charge-campaign/README.md). They are partial research records, not complete hardware ledgers.
 
 Per-strategy / per-calibration notes for Ford EEC-IV (and related) binaries used for reverse engineering, diagnostics, and emulator validation. Priority targets for this corpus:
