@@ -1,5 +1,7 @@
 # BWAK3N2 charge selection and publication
 
+**BIN source:** [2003 Mercury Sable](BWAK3N2/README.md), identified by the owner. The 3.5 L race engine is the simulated load, not a decoded specification of the Sable.
+
 The word to sample at the foreground divide is **0156**, not the divisor at
 1:32D0. Two writers can change it. The downstream result at 1288 and the
 copies at 012A and 012C are not necessarily current at the same instant.

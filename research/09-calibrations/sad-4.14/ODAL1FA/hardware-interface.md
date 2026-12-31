@@ -1,6 +1,6 @@
 # ODAL1FA: C175 wiring candidate and I/O traces
 
-The strongest donor lead is a **2003 F-150 SuperCrew 2WD 5.4 L VIN L two-valve** application. That conflicts with the requested **three-valve** engine. This note compares one Ford harness with one unmodified calibration. It does not identify the installed PCM, establish interchangeability or authorize a pin assignment for a three-valve truck.
+The owner identifies the ODAL1 BIN donor as a **[2003 Ford F-150](../../ODAL1FA/README.md)**. The 2003 SuperCrew 2WD 5.4 L VIN L two-valve manual is a wiring comparison, not confirmation of the truck's cab, VIN or cylinder heads. Its two-valve layout differs from the three-valve simulation. Do not assume the pin assignments are interchangeable.
 
 ## Why this manual, and where the match stops
 
@@ -81,4 +81,4 @@ The [4R70W TR chart](https://charm.li/images/DM05Q313/ford21/624076725/) and [4R
 
 With `track_writes` enabled from load, TR1 to TR6 all reported `last_writer` for 0056 and 0066 as 0:2C3F and 0:2C64. The respective bytes were 0 and 4, so these runs isolate the analog leg. They do **not** exercise the other selector detents. For separate C1/C2 checks set AD 5 to 420 or 620, watch 11D4 for a two-byte write stopping at 8:2677, remove the watch and watch the same word for its first read. The writer was 8:2674, the reader 9:972E and the samples 26880 and 39680.
 
-The remaining verification is physical: identify the donor, trace the actual board nets and compare a labeled connector stimulus or monitored load against the internal channel or driver event. No inferred join here is promoted to a production pin default or a complete ledger.
+The remaining verification is physical: confirm the truck's build and PCM label, trace the board nets and compare a labeled connector stimulus or monitored load against the internal channel or driver event. No inferred join here is promoted to a production pin default or a complete ledger.

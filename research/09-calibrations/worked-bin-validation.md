@@ -7,6 +7,11 @@ Eight application images were rechecked: six 8065 exports in the emulator and tw
 engine plants. The five earlier flash-mode study inputs are listed separately.
 This is not a coverage claim for the entire public ROM catalog.
 
+**Donor vehicles (owner identification):** BWAK3 came from a [2003 Mercury Sable](BWAK3N2/README.md),
+ODAL1 from a [2003 Ford F-150](ODAL1FA/README.md), and the supplied X2J from a
+[1993 Ford Taurus SHO](X2J/README.md). These identifications apply to the
+application BINs, not to every image sharing a strategy name.
+
 ## EEC-V: six reset replays
 
 **FACT (emulator).** Each fresh, unedited load reached its expected write
@@ -83,6 +88,8 @@ python3 "$driver" ODAL1FA "$ODAL1FA_ROM"
 ```
 
 ## EEC-IV: SHO X2J static comparison
+
+The original `SHO-X2J.bin` came from the 1993 Ford Taurus SHO. The stock reference was obtained separately.
 
 **FACT (file comparison).** Both 8061 images are 56 KiB, mapped at
 `2000–FFFF`. The self-test at `38C5` sums 24,576 little-endian words

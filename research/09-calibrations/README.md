@@ -2,12 +2,24 @@
 
 **Topic ID:** `calibrations`  
 **Status:** Research partial (BOA IDs identified; BOA ROM dumps **not** obtained; 113 EEC-IV + 52 EEC-V public images, each beside its strategy ledger in `<strategy>/roms/`, catalogued in [roms/public/catalog.tsv](./roms/public/catalog.tsv))  
-**Last updated:** 2026-11-21  
+**Last updated:** 2026-12-31<br>
 **Depth:** deep for target IDs; dump integrity pending physical/community acquisition
 
 ## Purpose
 
 See the [worked BINs and test results](worked-bin-validation.md) for the six 8065 reset replays, three stock engine plants, two SHO X2J comparisons and separate flash-mode study.
+
+### BIN donor vehicles
+
+The owner identified these vehicles on 2026-12-31. The linked pages separate the origin of each BIN from the wiring diagrams and engine models used for comparison.
+
+| Vehicle | Application | Controller |
+|---|---|---|
+| [2003 Mercury Sable](BWAK3N2/README.md) | BWAK3 / BWAK3N2 | EEC-V, 8065 |
+| [2003 Ford F-150](ODAL1FA/README.md) | ODAL1 / ODAL1FA | EEC-V, 8065 |
+| [1993 Ford Taurus SHO](X2J/README.md) | X2J | EEC-IV, 8061 |
+
+### Broader calibration research
 
 For the three stock 8065 images, see the [SAD directive supplements and Ford connector crosswalks](sad-4.14/README.md) and the [cylinder-fill dynamometer experiments](charge-campaign/README.md). They are partial research records, not complete hardware ledgers.
 
