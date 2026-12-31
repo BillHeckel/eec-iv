@@ -4,6 +4,13 @@ The owner identified a **2003 Ford F-150** as the source of the ODAL1 BIN
 on 2026-12-31. The application is a 5.4 L 2WD automatic. The EEC-V 8065
 image carries `ODAL1FA` at `9:FF06` and `3L3ALC` at `9:FF14`.
 
+## Controller identification
+
+The owner confirmed hardware **MPC-204**. The
+[3L3A-12A650-LC catalog entry](https://www.obdtester.com/ford-ecu-update/f_series_(crew_cab)/5.4l_2v/2003/3L3A-12A650-LC)
+matches the ROM shorthand, lists the same hardware and gives catch code
+**LGA2**. The catch code is a catalog match pending a donor-label check.
+
 ## Which image to use
 
 The [reset checks](../8065-image-checks.md#reset-observations),

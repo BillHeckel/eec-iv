@@ -6,4 +6,4 @@
 
 **INFERENCE.** The firmware compares its elapsed word to 0x0333, then clears raw speed, filtered words and first-edge state before committing the timeout bit. This resembles CRAI8 pages 1889 and 1892 to 1895. A fresh charge sample is not necessarily a fresh speed calculation. The observed release transition is a bench input effect, not evidence of physical acceleration.
 
-**UNKNOWN.** The tests do not establish vehicle pin behavior, a real stall or restart, or other charge-selection paths. The crank selector stayed set. The 3.5 L model is a test assumption, not the stock donor identity.
+**UNKNOWN.** The tests do not establish vehicle pin behavior, a real stall or restart, or other charge-selection paths. The crank selector stayed set. The original gap study predates the [3.0 L Duratec 24V model](../../BWAK3N2/README.md). See [RT2](../../BWAK3N2-observations.md#simulated-timing-feedback) for the updated fixed-input recovery check.

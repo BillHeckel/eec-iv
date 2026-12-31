@@ -13,11 +13,16 @@ See the [worked BINs and test results](worked-bin-validation.md) for the six 806
 
 The owner identified these vehicles on 2026-12-31. The linked pages separate the origin of each BIN from the wiring diagrams and engine models used for comparison.
 
-| Vehicle | Application | Controller |
-|---|---|---|
-| [2003 Mercury Sable](BWAK3N2/README.md) | BWAK3 / BWAK3N2 | EEC-V, 8065 |
-| [2003 Ford F-150](ODAL1FA/README.md) | ODAL1 / ODAL1FA | EEC-V, 8065 |
-| [1993 Ford Taurus SHO](X2J/README.md) | X2J | EEC-IV, 8061 |
+| Vehicle | Application | Catch code | Hardware | PCM engineering number | Controller |
+|---|---|---|---|---|---|
+| [2003 Mercury Sable](BWAK3N2/README.md) | BWAK3 / BWAK3N2 | JQP4 | MP2-191 | 1F1F-12A650-GE | EEC-V 8065 |
+| [2003 Ford F-150](ODAL1FA/README.md) | ODAL1 / ODAL1FA | LGA2 | MPC-204 | 3L3A-12A650-LC | EEC-V 8065 |
+| [1993 Ford Taurus SHO](X2J/README.md) | X2J | X2J | Unknown | F2DF-12A650-AA (catalog lead only) | EEC-IV 8061 |
+
+The owner confirmed **MPC-204** and the Sable's **3.0 L Duratec 24V V6**.
+JQP4 / MP2-191 and LGA2 are catalog matches to the BIN identifiers, not
+readings from the donor labels. The vehicle pages give the sources and
+model-year discrepancies. A PCM engineering number is not a hardware code.
 
 ### Broader calibration research
 

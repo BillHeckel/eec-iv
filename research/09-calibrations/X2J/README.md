@@ -4,6 +4,14 @@ The owner identified a **1993 Ford Taurus SHO** as the source of the supplied
 `SHO-X2J.bin` on 2026-12-31. This is an EEC-IV 8061 application. The 56 KiB
 image maps to a single ROM window at `2000–FFFF`, not an 8065 bank layout.
 
+## Controller identification
+
+**X2J** is the catch code. The [X2J catalog listing](https://www.garretttuning.com/products/f2df-12a650-aa-1992-taurus-sho-3-0l-x2j)
+pairs it with `F2DF-12A650-AA` for a 1992 application and lists the hardware
+type as unknown. Treat that engineering number as a lead, not confirmation
+of the 1993 module. The donor's board code remains unknown. Neither the
+8061 processor designation nor the C191 connector is a board code.
+
 ## Donor image and stock reference
 
 | Image | Role | Self-test word sum |

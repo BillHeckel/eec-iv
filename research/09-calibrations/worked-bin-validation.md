@@ -1,16 +1,24 @@
 # Worked BINs and test results
 
-**2026-12-31 | [Tested revision b01f28c9](https://github.com/BillHeckel/eec-iv/commit/b01f28c952855d8580424f6ca55dec000caabe23)**
+**2026-12-31 | [Reset and X2J baseline](https://github.com/BillHeckel/eec-iv/commit/b01f28c952855d8580424f6ca55dec000caabe23) | [Duratec 30 plant and tests](https://github.com/BillHeckel/eec-iv/commit/4e6932f7a2824e57725cca04e3a485b70b127d83)**
 
 Eight application images were rechecked: six 8065 exports in the emulator and two
 8061 SHO X2J images by static comparison. Only three stock 8065 images ran the
 engine plants. The five earlier flash-mode study inputs are listed separately.
 This is not a coverage claim for the entire public ROM catalog.
 
-**Donor vehicles (owner identification):** BWAK3 came from a [2003 Mercury Sable](BWAK3N2/README.md),
-ODAL1 from a [2003 Ford F-150](ODAL1FA/README.md), and the supplied X2J from a
-[1993 Ford Taurus SHO](X2J/README.md). These identifications apply to the
-application BINs, not to every image sharing a strategy name.
+## Donor vehicles
+
+| Vehicle | Application | Catch code | Hardware | PCM engineering number | Controller |
+|---|---|---|---|---|---|
+| [2003 Mercury Sable](BWAK3N2/README.md) | BWAK3 / BWAK3N2 | JQP4 | MP2-191 | 1F1F-12A650-GE | EEC-V 8065 |
+| [2003 Ford F-150](ODAL1FA/README.md) | ODAL1 / ODAL1FA | LGA2 | MPC-204 | 3L3A-12A650-LC | EEC-V 8065 |
+| [1993 Ford Taurus SHO](X2J/README.md) | X2J | X2J | Unknown | F2DF-12A650-AA (catalog lead only) | EEC-IV 8061 |
+
+The owner confirmed **MPC-204** and the Sable's **3.0 L Duratec 24V V6**.
+JQP4 / MP2-191 and LGA2 are catalog matches to the BIN identifiers, not
+readings from the donor labels. The vehicle pages give the sources and
+model-year discrepancies. A PCM engineering number is not a hardware code.
 
 ## EEC-V: six reset replays
 
@@ -38,14 +46,16 @@ interchangeable. In particular, do not apply R2's plant result to R3, R4 or R5.
 
 ## Stock plants: regression and simulated load
 
-**FACT (targeted tests).** 84 passed, 0 failed, 0 ignored. These are five
-selected suites, not a full workspace test run. The CRAJ0 suite also checks
+**FACT (targeted tests).** 127 passed, 0 failed, 0 ignored: 85 plant and
+bench tests plus 42 definition tests. This is not a full workspace run.
+The CRAJ0 suite also checks
 that the AOL3 profile rejects LAQ2 as a different calibration. LAQ2 is a
 negative control, not a fourth validated plant.
 
 | Suite | Passed | What the checks cover |
 |---|---:|---|
-| [charge_plant](../../emulator/tests/charge_plant.rs) | 47 | Source selection, sample age, sector timing, loads and feedback |
+| [charge_plant](../../emulator/tests/charge_plant.rs) | 48 | Selection, sector timing, loads, feedback and rejection of the old V6 geometry |
+| [defs_files](../../emulator/tests/defs_files.rs) | 42 | Definition inventory, parsing and model resolution |
 | [charge_aol3](../../emulator/bench/tests/charge_aol3.rs) | 9 | Image and clock guards, foreground fill, speed and input steps |
 | [charge_bwak](../../emulator/bench/tests/charge_bwak.rs) | 11 | V6 selection, converter response, feedback and expiry |
 | [charge_odal](../../emulator/bench/tests/charge_odal.rs) | 15 | Speed clears, charge timing, source selection and restart |
@@ -59,7 +69,7 @@ a sector is a mechanical interval. These counts need not match.
 | Image | External engine definition | Accepted / requested writes | Sectors checked | Final modeled rpm |
 |---|---|---:|---:|---:|
 | [R1 AOL3](CRAJ0/charge.md) | 4.6 L DOHC 4V V8 | 64 / 64 | 62 | 1,602.60 |
-| [R2 BWAK3N2](BWAK3N2-observations.md) | 3.5 L 4V V6 | 46 / 46 | 41 | 2,183.61 |
+| [R2 BWAK3N2](BWAK3N2-observations.md) | 3.0 L Duratec 24V V6 | 46 / 46 | 41 | 2,184.19 |
 | [R6 ODAL1FA](ODAL1FA-observations.md) | 5.4 L SOHC 3V V8 | 64 / 64 | 59 | 2,049.32 |
 
 **INFERENCE / UNKNOWN.** The [air-mass scale](8065-charge-scale.md), clock
@@ -79,7 +89,7 @@ This run used Rust 1.101.0 and Python 3.14.8. The dyno driver needs Python
 ```sh
 cargo test --manifest-path emulator/Cargo.toml --release --locked \
   -p eec-emu -p eec-bench --test charge_plant --test charge_aol3 \
-  --test charge_bwak --test charge_odal --test charge_v8 -- --include-ignored
+  --test charge_bwak --test charge_odal --test charge_v8 --test defs_files -- --include-ignored
 cargo build --manifest-path emulator/Cargo.toml --release --locked -p eec-bench
 driver=research/09-calibrations/charge-campaign/run-dyno.py
 python3 "$driver" CRAJ0 "$AOL3_ROM"

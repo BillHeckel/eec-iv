@@ -2,7 +2,7 @@
 
 The owner identifies the BWAK3 BIN donor as a **[2003 Mercury Sable](../../BWAK3N2/README.md)**. The following C175 drawings compare 2000 and 2001 Ford Taurus applications. Neither is a verified 2003 Sable pinout.
 
-The 2001 Taurus VIN S 3.0 L DOHC drawing is the closer ignition comparison: its three coil primaries serve the cylinder pairs selected by the stock diagnostic logic. The 2000 four-valve car has six separate coils and reuses several terminals for different loads. The 3.5 L race V6 is a simulation choice, not evidence for either harness.
+The 2001 Taurus VIN S 3.0 L DOHC drawing is the closer ignition comparison: its three coil primaries serve the cylinder pairs selected by the stock diagnostic logic. The 2000 four-valve car has six separate coils and reuses several terminals for different loads. The owner confirms the Sable's 3.0 L Duratec 24V V6. This corroborates the engine family, not the wiring of either Taurus harness.
 
 ## Evidence and limits
 
